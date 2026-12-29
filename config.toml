@@ -4,17 +4,19 @@ port = 8080
 
 [auth]
 username = "admin"
-password_hash = "$2b$12$VQ5q6eMNG9aY57o4N9fS4O5wM8JQd3QZ9QZ9QZ9QZ9QZ9QZ9QZ9Q"  # 示例哈希，实际使用时请替换
+# 默认登录密码为 admin123（bcrypt 哈希），生产环境请务必更换
+password_hash = "$2b$12$ji1jFPIDKdgUrC2m.OBef.IGPT7O5ndsTvMHVJCjXiRyFB4Poc.2W"
 
 [bind9]
-config_path = "/etc/bind/named.conf"
-zones_path = "/var/lib/bind"
+# 本地开发/演示路径；生产环境请改为 /etc/bind/named.conf 与 /var/lib/bind
+config_path = "data/named.conf"
+zones_path = "data/zones"
 service_name = "bind9"
 
 [session]
-secret = "yosur-sesfcure-secrset-key-with-dsfdsgat-least-32-charafcters"  # 生产环境请更换为安全密钥
+secret = "please-change-this-session-secret-in-production-0123456789abcdefghijklmnopqrstuvwxyz"  # 生产环境请更换为安全密钥（至少64字符）
 ttl_hours = 24  # 会话有效期24小时
 
 [redis]
-url = "redis://127.0.0.1:6379"  # Redis服务器地址，留空则使用Cookie存储
+url = ""  # Redis服务器地址，留空则使用Cookie存储
 database = 0  # Redis数据库编号

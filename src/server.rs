@@ -1,15 +1,21 @@
 use actix_files::Files;
-use actix_session::storage::RedisSessionStore; // 使用actix-redis替代actix-web-redis
-use actix_session::{storage::CookieSessionStore, Session, SessionMiddleware};
-use actix_web::cookie::{Key, SameSite};
+use actix_session::storage::{
+    CookieSessionStore, LoadError, RedisSessionStore, SaveError, SessionKey, SessionStore,
+    UpdateError,
+};
+use actix_session::{config::PersistentSession, Session, SessionExt, SessionMiddleware};
+use actix_web::body::MessageBody;
+use actix_web::cookie::{time::Duration as CookieDuration, Key, SameSite};
+use actix_web::error::InternalError;
 use actix_web::{
+    dev::{ServiceRequest, ServiceResponse},
     get, middleware, post, web, Error as ActixError, HttpRequest, HttpResponse, Responder,
 };
-use log::{error, info};
+use log::{error, info, warn};
 use parking_lot::RwLock;
 use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::sync::Arc;
-use std::time::Duration;
 use tera::{Context, Tera};
 
 // 导入本地模块
@@ -17,8 +23,72 @@ use super::{
     auth::{self, User, UserStore},
     bind9::Bind9Manager,
     config::Config,
-    i18n::{self, Language},
+    i18n::Language,
 };
+
+// 应用会话存储：优先Redis，失败时回退到Cookie存储
+pub enum AppSessionStore {
+    Redis(Arc<RedisSessionStore>),
+    Cookie(Arc<CookieSessionStore>),
+}
+
+impl Clone for AppSessionStore {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Redis(store) => Self::Redis(store.clone()),
+            Self::Cookie(store) => Self::Cookie(store.clone()),
+        }
+    }
+}
+
+impl SessionStore for AppSessionStore {
+    async fn load(
+        &self,
+        session_key: &SessionKey,
+    ) -> Result<Option<Map<String, Value>>, LoadError> {
+        match self {
+            Self::Redis(store) => store.load(session_key).await,
+            Self::Cookie(store) => store.load(session_key).await,
+        }
+    }
+
+    async fn save(
+        &self,
+        session_state: Map<String, Value>,
+        ttl: &CookieDuration,
+    ) -> Result<SessionKey, SaveError> {
+        match self {
+            Self::Redis(store) => store.save(session_state, ttl).await,
+            Self::Cookie(store) => store.save(session_state, ttl).await,
+        }
+    }
+
+    async fn update(
+        &self,
+        session_key: SessionKey,
+        session_state: Map<String, Value>,
+        ttl: &CookieDuration,
+    ) -> Result<SessionKey, UpdateError> {
+        match self {
+            Self::Redis(store) => store.update(session_key, session_state, ttl).await,
+            Self::Cookie(store) => store.update(session_key, session_state, ttl).await,
+        }
+    }
+
+    async fn update_ttl(&self, session_key: &SessionKey, ttl: &CookieDuration) -> Result<(), anyhow::Error> {
+        match self {
+            Self::Redis(store) => store.update_ttl(session_key, ttl).await,
+            Self::Cookie(store) => store.update_ttl(session_key, ttl).await,
+        }
+    }
+
+    async fn delete(&self, session_key: &SessionKey) -> Result<(), anyhow::Error> {
+        match self {
+            Self::Redis(store) => store.delete(session_key).await,
+            Self::Cookie(store) => store.delete(session_key).await,
+        }
+    }
+}
 
 // 应用数据结构
 #[derive(Clone)]
@@ -27,33 +97,17 @@ pub struct AppData {
     pub tera: Tera,
     pub bind9_manager: Arc<RwLock<Bind9Manager>>,
     pub user_store: UserStore,
+    pub session_store: AppSessionStore,
 }
 
 // 创建应用数据（异步版本）
 pub async fn create_app_data(config: Config) -> web::Data<AppData> {
-    // 初始化模板引擎（开发/生产环境不同配置）
-    let tera = if cfg!(debug_assertions) {
-        // 开发环境：实时重新加载模板
-        match Tera::new("templates/**/*.html") {
-            Ok(t) => t,
-            Err(e) => {
-                error!("Failed to initialize Tera: {}", e);
-                std::process::exit(1);
-            }
-        }
-    } else {
-        // 生产环境：预编译模板并禁用自动重新加载
-        match Tera::new("templates/**/*.html") {
-            Ok(mut t) => {
-                // 生产环境不启用自动重载，Tera 1.20.0版本不支持auto_reload方法
-                t
-            }
-            Err(e) => {
-                error!("Failed to initialize Tera: {}", e);
-                std::process::exit(1);
-            }
-        }
-    };
+    // 初始化模板引擎
+    let mut tera = Tera::new();
+    if let Err(e) = tera.load_from_glob("templates/**/*.html") {
+        error!("Failed to load templates: {}", e);
+        std::process::exit(1);
+    }
 
     // 创建BIND9管理器
     let bind9_manager = Arc::new(RwLock::new(Bind9Manager::new(config.clone())));
@@ -62,11 +116,32 @@ pub async fn create_app_data(config: Config) -> web::Data<AppData> {
     let user_store = UserStore::new();
     user_store.init_default(&config.auth.username, &config.auth.password_hash);
 
+    // 会话存储：优先使用Redis，连接失败时回退到Cookie存储
+    let session_store = if !config.redis.url.is_empty() {
+        match RedisSessionStore::new(&config.redis.url).await {
+            Ok(store) => {
+                info!("Using Redis session store: {}", config.redis.url);
+                AppSessionStore::Redis(Arc::new(store))
+            }
+            Err(e) => {
+                warn!(
+                    "Failed to connect to Redis ({}), falling back to cookie session store",
+                    e
+                );
+                AppSessionStore::Cookie(Arc::new(CookieSessionStore::default()))
+            }
+        }
+    } else {
+        info!("Using cookie session store (for development only)");
+        AppSessionStore::Cookie(Arc::new(CookieSessionStore::default()))
+    };
+
     web::Data::new(AppData {
         config: config.clone(),
         tera,
         bind9_manager,
         user_store,
+        session_store,
     })
 }
 
@@ -84,62 +159,61 @@ async fn get_current_user(
         .ok_or_else(|| ActixError::from(actix_web::error::ErrorUnauthorized("User not found")))
 }
 
-// 认证中间件
-pub async fn auth_middleware(session: Session, req: HttpRequest) -> Result<(), ActixError> {
-    if !auth::is_authenticated(&session) {
-        // 记录尝试访问的URL，登录后重定向回来
-        let return_url = req.uri().to_string();
-        session.insert("return_url", return_url)?;
-
-        return Err(ActixError::from(actix_web::error::ErrorRedirect("/login")));
+// 获取当前登录用户并要求管理员权限
+async fn require_admin(data: &web::Data<AppData>, session: &Session) -> Result<User, ActixError> {
+    let user = get_current_user(data, session).await?;
+    if !user.is_admin {
+        return Err(actix_web::error::ErrorForbidden(
+            "Admin privileges required",
+        ));
     }
-    Ok(())
+    Ok(user)
 }
 
-// 管理员权限中间件
-pub async fn admin_middleware(
-    data: web::Data<AppData>,
-    session: Session,
-) -> Result<(), ActixError> {
-    let user = get_current_user(&data, &session).await?;
-    if !user.is_admin {
-        return Err(ActixError::from(actix_web::error::ErrorForbidden(
-            "Admin privileges required",
-        )));
+// 认证中间件
+pub async fn auth_middleware<B: MessageBody + 'static>(
+    req: ServiceRequest,
+    next: middleware::Next<B>,
+) -> Result<ServiceResponse<B>, ActixError> {
+    let session = req.get_session();
+    if !auth::is_authenticated(&session) {
+        // 记录尝试访问的URL，登录后重定向回来
+        let return_url = req
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.as_str().to_string())
+            .unwrap_or_else(|| "/".to_string());
+        session.insert("return_url", return_url)?;
+
+        let redirect = HttpResponse::Found()
+            .append_header(("Location", "/login"))
+            .finish();
+        return Err(InternalError::from_response(
+            actix_web::error::ErrorUnauthorized("Not authenticated"),
+            redirect,
+        )
+        .into());
     }
-    Ok(())
+    next.call(req).await
 }
 
 // 路由配置
-pub async fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<AppData>) {
+pub fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<AppData>) {
     // 根据配置选择会话存储（Redis或Cookie）
-    let session_middleware = if !app_data.config.redis.url.is_empty() {
-        // 生产环境：使用Redis存储会话
-        info!("Using Redis session store: {}", app_data.config.redis.url);
-        SessionMiddleware::builder(
-            RedisSessionStore::new(&app_data.config.redis.url)
-                .await
-                .expect("Failed to connect to Redis"),
-            Key::from(&app_data.config.get_session_secret().into_bytes()),
-        )
-        .cookie_secure(cfg!(not(debug_assertions))) // 生产环境启用HTTPS
-        .cookie_http_only(true)
-        .cookie_same_site(SameSite::Lax)
-        .session_ttl(Some(Duration::hours(app_data.config.get_session_ttl())))
-        .build()
-    } else {
-        // 开发环境：使用Cookie存储会话
-        info!("Using cookie session store (for development only)");
-        SessionMiddleware::builder(
-            CookieSessionStore::default(),
-            Key::from(&app_data.config.get_session_secret().into_bytes()),
-        )
-        .cookie_secure(false) // 开发环境使用false
-        .cookie_http_only(true)
-        .cookie_same_site(SameSite::Lax)
-        .session_ttl(Some(Duration::hours(app_data.config.get_session_ttl())))
-        .build()
-    };
+    let session_middleware = SessionMiddleware::builder(
+        app_data.session_store.clone(),
+        Key::from(&app_data.config.get_session_secret().into_bytes()),
+    )
+    .cookie_secure(cfg!(not(debug_assertions))) // 生产环境启用HTTPS
+    .cookie_http_only(true)
+    .cookie_same_site(SameSite::Lax)
+    .session_lifecycle(
+        PersistentSession::default()
+            .session_ttl(CookieDuration::seconds(
+                (app_data.config.get_session_ttl() * 3600) as i64,
+            )),
+    )
+    .build();
 
     cfg.service(
         web::scope("")
@@ -149,39 +223,31 @@ pub async fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<Ap
             .service(login)
             .service(logout)
             .service(authenticate)
-            // 添加区域创建路由
-            .service(create_zone_form)
-            .service(create_zone)
-            .service(delete_zone)
-            .service(check_config)
-            .service(check_zone)
-            .service(view_logs)
+            .service(Files::new("/static", "static").show_files_listing())
             // 需要认证的路由
             .service(
                 web::scope("")
                     .wrap(middleware::from_fn(auth_middleware))
                     .service(config_view)
                     .service(config_save)
+                    .service(check_config)
                     .service(zone_list)
                     .service(zone_view)
                     .service(zone_save)
+                    .service(create_zone_form)
+                    .service(create_zone)
+                    .service(delete_zone)
+                    .service(check_zone)
+                    .service(view_logs)
                     .service(service_control)
-                    // 需要管理员权限的路由
-                    .service(
-                        web::scope("")
-                            .wrap(middleware::from_fn_with_state(
-                                app_data.clone(),
-                                admin_middleware,
-                            ))
-                            .service(users_list)
-                            .service(user_create_form)
-                            .service(user_create)
-                            .service(user_edit_form)
-                            .service(user_update)
-                            .service(user_delete),
-                    ),
-            )
-            .service(Files::new("/static", "static").show_files_listing()),
+                    // 需要管理员权限的路由（在处理函数中校验）
+                    .service(users_list)
+                    .service(user_create_form)
+                    .service(user_create)
+                    .service(user_edit_form)
+                    .service(user_update)
+                    .service(user_delete),
+            ),
     );
 }
 
@@ -189,7 +255,7 @@ pub async fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<Ap
 #[get("/")]
 async fn index(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
@@ -321,7 +387,7 @@ async fn status(data: web::Data<AppData>, session: Session) -> Result<impl Respo
 #[get("/config")]
 async fn config_view(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
@@ -374,14 +440,14 @@ struct ConfigForm {
 #[post("/config/save")]
 async fn config_save(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     form: web::Form<ConfigForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
-    let mut bind9 = data.bind9_manager.write();
+    let bind9 = data.bind9_manager.write();
     match bind9.write_config(&form.content).await {
         Ok(_) => {
             // 保存后检查配置
@@ -435,7 +501,7 @@ async fn config_save(
 #[get("/config/check")]
 async fn check_config(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
@@ -474,7 +540,7 @@ async fn check_config(
 #[get("/logs")]
 async fn view_logs(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
@@ -508,7 +574,7 @@ async fn view_logs(
 #[get("/zones")]
 async fn zone_list(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
@@ -558,7 +624,7 @@ async fn zone_list(
 #[get("/zones/create")]
 async fn create_zone_form(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
@@ -589,14 +655,14 @@ struct CreateZoneForm {
 #[post("/zones/create")]
 async fn create_zone(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     form: web::Form<CreateZoneForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
-    let mut bind9 = data.bind9_manager.write();
+    let bind9 = data.bind9_manager.write();
     match bind9.create_zone(&form.zone_name, &form.content).await {
         Ok(_) => {
             // 创建成功后重新加载BIND9
@@ -633,13 +699,13 @@ async fn create_zone(
 #[get("/zones/{zone}/delete")]
 async fn delete_zone(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     path: web::Path<String>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let zone_name = path.into_inner();
 
-    let mut bind9 = data.bind9_manager.write();
+    let bind9 = data.bind9_manager.write();
     match bind9.delete_zone(&zone_name).await {
         Ok(_) => {
             // 删除成功后重新加载BIND9
@@ -680,7 +746,7 @@ async fn delete_zone(
 #[get("/zones/{zone}/check")]
 async fn check_zone(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     path: web::Path<String>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
@@ -724,7 +790,7 @@ async fn check_zone(
 #[get("/zones/{zone}")]
 async fn zone_view(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     path: web::Path<String>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
@@ -758,6 +824,7 @@ async fn zone_view(
 
             let mut context = Context::new();
             context.insert("title", t.get("zones_title").unwrap());
+            context.insert("zones", &Vec::<String>::new());
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
             context.insert("t", &t);
 
@@ -782,7 +849,7 @@ struct ZoneForm {
 #[post("/zones/{zone}/save")]
 async fn zone_save(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     path: web::Path<String>,
     form: web::Form<ZoneForm>,
     req: HttpRequest,
@@ -791,7 +858,7 @@ async fn zone_save(
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
-    let mut bind9 = data.bind9_manager.write();
+    let bind9 = data.bind9_manager.write();
     match bind9.write_zone(&zone_name, &form.content).await {
         Ok(_) => {
             // 保存后检查区域文件
@@ -857,14 +924,14 @@ struct ServiceControlForm {
 #[post("/service/control")]
 async fn service_control(
     data: web::Data<AppData>,
-    session: Session,
+    _session: Session,
     form: web::Form<ServiceControlForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
-    let mut bind9 = data.bind9_manager.write();
+    let bind9 = data.bind9_manager.write();
     let result = match form.action.as_str() {
         "start" => bind9.start().await,
         "stop" => bind9.stop().await,
@@ -913,6 +980,7 @@ async fn users_list(
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
+    require_admin(&data, &session).await?;
     let users = data.user_store.get_all();
 
     let mut context = Context::new();
@@ -938,6 +1006,8 @@ async fn user_create_form(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
+
+    require_admin(&data, &session).await?;
 
     let mut context = Context::new();
     context.insert("title", t.get("create_user_title").unwrap());
@@ -970,6 +1040,8 @@ async fn user_create(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
+
+    require_admin(&data, &session).await?;
 
     let new_user = auth::NewUser {
         username: form.username.clone(),
@@ -1010,6 +1082,8 @@ async fn user_edit_form(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
+
+    require_admin(&data, &session).await?;
 
     let user_id = path.into_inner();
     let user = data.user_store.get_by_id(&user_id).ok_or_else(|| {
@@ -1052,7 +1126,7 @@ async fn user_update(
     let t = lang.get_translations();
 
     let user_id = path.into_inner();
-    let current_user = get_current_user(&data, &session).await?;
+    let current_user = require_admin(&data, &session).await?;
 
     // 不允许修改自己的管理员权限
     if current_user.id == user_id && form.is_admin.is_none() {
@@ -1104,8 +1178,8 @@ async fn user_delete(
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
-    // 获取当前用户
-    let current_user = get_current_user(&data, &session).await?;
+    // 获取当前用户（要求管理员权限）
+    let current_user = require_admin(&data, &session).await?;
 
     // 不允许删除自己
     let user_id = path.into_inner();

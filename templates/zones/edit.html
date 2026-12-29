@@ -4,38 +4,50 @@
 <div class="row">
     <div class="col-md-12">
         <div class="d-flex justify-content-between align-items-center mb-4">
-            <h1>{{ title }}</h1>
-            <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#saveConfirmation">
-                Save Zone
-            </button>
+            <h1 class="h3">{{ title }}</h1>
+            <a href="/zones" class="btn btn-outline-secondary btn-sm">{{ t.cancel }}</a>
         </div>
-        
-        <form id="zoneForm" action="/zones/{{ zone }}/save" method="post">
+
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+        {% endif %}
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        <form action="/zones/{{ zone }}/save" method="post">
             <div class="card">
                 <div class="card-body">
-                    <div class="form-group">
-                        <textarea class="form-control" id="content" name="content" rows="20" style="font-family: monospace;">{{ content }}</textarea>
+                    <div class="mb-0">
+                        <textarea class="form-control monospace" id="content" name="content" rows="20">{{ content }}</textarea>
                     </div>
                 </div>
             </div>
-            
-            <!-- 确认对话框 -->
+
+            <!-- 保存确认对话框 -->
             <div class="modal fade" id="saveConfirmation" tabindex="-1" aria-hidden="true">
                 <div class="modal-dialog">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title">Save Zone</h5>
+                            <h5 class="modal-title">{{ t.save }}</h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
-                            <p>Are you sure you want to save the zone file? This will reload BIND9.</p>
+                            <p>确认保存区域文件？保存后将重新加载 BIND9。</p>
                         </div>
                         <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                            <button type="submit" class="btn btn-primary">Save</button>
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t.cancel }}</button>
+                            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <div class="mt-3 d-flex gap-2">
+                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#saveConfirmation">
+                    {{ t.save }}
+                </button>
+                <a href="/zones/{{ zone }}/check" class="btn btn-outline-secondary">{{ t.check_config }}</a>
             </div>
         </form>
     </div>

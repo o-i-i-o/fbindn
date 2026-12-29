@@ -53,34 +53,34 @@ impl Config {
         Ok(config)
     }
 
-    // 获取会话密钥，确保长度至少为32字节
+    // 获取会话密钥，确保长度至少为64字节（cookie Key::from 的最低要求）
     pub fn get_session_secret(&self) -> String {
         // 1. 尝试从配置文件获取
         if let Some(secret) = &self.session.secret {
-            if secret.len() >= 32 {
+            if secret.len() >= 64 {
                 return secret.clone();
             } else {
-                error!("Session secret in config file is too short (has {} characters, needs at least 32)", secret.len());
+                error!("Session secret in config file is too short (has {} characters, needs at least 64)", secret.len());
             }
         }
 
         // 2. 尝试从环境变量获取
         if let Ok(secret) = std::env::var("SESSION_SECRET") {
-            if secret.len() >= 32 {
+            if secret.len() >= 64 {
                 return secret;
             } else {
-                error!("SESSION_SECRET environment variable is too short (has {} characters, needs at least 32)", secret.len());
+                error!("SESSION_SECRET environment variable is too short (has {} characters, needs at least 64)", secret.len());
             }
         }
 
-        // 3. 生成一个随机的32字节密钥（用于开发环境）
-        warn!("Generating random 32-character session secret - USE ONLY FOR DEVELOPMENT!");
-        let secret = generate_random_secret(32);
+        // 3. 生成一个随机的64字节密钥（用于开发环境）
+        warn!("Generating random 64-character session secret - USE ONLY FOR DEVELOPMENT!");
+        let secret = generate_random_secret(64);
         // 验证生成的密钥长度
         assert_eq!(
             secret.len(),
-            32,
-            "Generated secret must be 32 characters long"
+            64,
+            "Generated secret must be 64 characters long"
         );
         secret
     }
@@ -93,15 +93,15 @@ impl Config {
 
 // 生成指定长度的随机密钥
 fn generate_random_secret(length: usize) -> String {
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
+    use rand::RngExt;
+    let mut rng = rand::rng();
     const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ\
                             abcdefghijklmnopqrstuvwxyz\
                             0123456789!@#$%^&*()_-+=[]{}|;:,.<>?";
 
     let secret: String = (0..length)
         .map(|_| {
-            let idx = rng.gen_range(0..CHARSET.len());
+            let idx = rng.random_range(0..CHARSET.len());
             CHARSET[idx] as char
         })
         .collect();

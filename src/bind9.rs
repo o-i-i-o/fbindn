@@ -1,6 +1,5 @@
 use super::config::Config;
 use anyhow::{anyhow, Result};
-use log::error;
 use lru_cache::LruCache;
 use parking_lot::RwLock;
 use std::path::Path;
@@ -16,6 +15,15 @@ pub struct Bind9Manager {
     // 缓存区域文件内容（key: 区域名，value: 内容），容量设为32
     zone_cache: Arc<RwLock<LruCache<String, String>>>,
 }
+
+// 首次运行时写入的默认配置文件
+const DEFAULT_NAMED_CONF: &str = r#"// BIND9 main configuration
+options {
+    directory "/var/cache/bind";
+    recursion yes;
+    listen-on { any; };
+};
+"#;
 
 impl Bind9Manager {
     pub fn new(config: Config) -> Self {
@@ -40,6 +48,27 @@ impl Bind9Manager {
         Ok(())
     }
 
+    // 检查主配置文件是否存在，不存在则写入默认配置
+    pub async fn ensure_config_file(&self) -> Result<()> {
+        let config_file = Path::new(&self.config_path);
+
+        if !config_file.exists() {
+            if let Some(parent) = config_file.parent() {
+                if !parent.as_os_str().is_empty() && !parent.exists() {
+                    fs::create_dir_all(parent)
+                        .await
+                        .map_err(|e| anyhow!("Failed to create config directory: {}", e))?;
+                }
+            }
+
+            fs::write(config_file, DEFAULT_NAMED_CONF)
+                .await
+                .map_err(|e| anyhow!("Failed to create default config file: {}", e))?;
+        }
+
+        Ok(())
+    }
+
     // 异步读取BIND9主配置
     pub async fn read_config(&self) -> Result<String> {
         fs::read_to_string(&self.config_path)
@@ -47,13 +76,15 @@ impl Bind9Manager {
             .map_err(|e| anyhow!("Failed to read config file: {}", e))
     }
 
-    // 异步写入BIND9主配置（先创建备份）
+    // 异步写入BIND9主配置（已存在时先创建备份）
     pub async fn write_config(&self, content: &str) -> Result<()> {
-        // 创建配置备份
-        let backup_path = format!("{}.backup", self.config_path);
-        fs::copy(&self.config_path, &backup_path)
-            .await
-            .map_err(|e| anyhow!("Failed to create config backup: {}", e))?;
+        // 创建配置备份（文件不存在时跳过，例如首次运行）
+        if Path::new(&self.config_path).exists() {
+            let backup_path = format!("{}.backup", self.config_path);
+            fs::copy(&self.config_path, &backup_path)
+                .await
+                .map_err(|e| anyhow!("Failed to create config backup: {}", e))?;
+        }
 
         // 写入新配置
         fs::write(&self.config_path, content)
@@ -75,11 +106,10 @@ impl Bind9Manager {
             ));
         }
 
-        let entries = fs::read_dir(zones_dir).await?;
+        let mut entries = fs::read_dir(zones_dir).await?;
         let mut zones = Vec::new();
 
-        for entry in entries {
-            let entry = entry?;
+        while let Some(entry) = entries.next_entry().await? {
             let path = entry.path();
 
             if path.is_file() {
@@ -89,17 +119,20 @@ impl Bind9Manager {
             }
         }
 
+        zones.sort();
         Ok(zones)
     }
 
     // 读取区域文件内容（优先从缓存获取）
     pub async fn read_zone(&self, zone_name: &str) -> Result<String> {
         // 尝试从缓存读取
-        let mut cache = self.zone_cache.write();
-        if let Some(content) = cache.get(zone_name) {
-            return Ok(content.clone());
-        }
-        drop(cache); // 释放锁，避免阻塞其他操作
+        let cache_key = zone_name.to_string();
+        {
+            let mut cache = self.zone_cache.write();
+            if let Some(content) = cache.get_mut(&cache_key) {
+                return Ok(content.clone());
+            }
+        } // 释放锁，避免阻塞其他操作
 
         // 缓存未命中，读取磁盘并更新缓存
         let zone_path = Path::new(&self.zones_path).join(zone_name);

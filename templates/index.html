@@ -3,26 +3,40 @@
 {% block content %}
 <div class="row">
     <div class="col-md-8">
-        <h1>BIND9 Service Status</h1>
-        
-        <div class="card mt-3">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h1 class="h3">{{ t.service_status }}</h1>
+            <a href="/logs" class="btn btn-outline-secondary btn-sm">{{ t.view_logs }}</a>
+        </div>
+
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+        {% endif %}
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        <div class="card">
             <div class="card-body">
-                <pre>{{ status }}</pre>
+                {% if status %}
+                <pre class="status-output mb-0">{{ status }}</pre>
+                {% else %}
+                <p class="text-muted mb-0">--</p>
+                {% endif %}
             </div>
         </div>
     </div>
-    
+
     <div class="col-md-4">
-        <h1>Service Control</h1>
-        
-        <div class="card mt-3">
+        <h1 class="h3 mb-4">{{ t.service_control }}</h1>
+
+        <div class="card">
             <div class="card-body">
                 <form action="/service/control" method="post">
                     <div class="d-grid gap-2">
-                        <button type="submit" class="btn btn-success" name="action" value="start">Start</button>
-                        <button type="submit" class="btn btn-danger" name="action" value="stop">Stop</button>
-                        <button type="submit" class="btn btn-warning" name="action" value="restart">Restart</button>
-                        <button type="submit" class="btn btn-primary" name="action" value="reload">Reload</button>
+                        <button type="submit" class="btn btn-success" name="action" value="start">{{ t.start }}</button>
+                        <button type="submit" class="btn btn-danger" name="action" value="stop">{{ t.stop }}</button>
+                        <button type="submit" class="btn btn-warning" name="action" value="restart">{{ t.restart }}</button>
+                        <button type="submit" class="btn btn-primary" name="action" value="reload">{{ t.reload }}</button>
                     </div>
                 </form>
             </div>

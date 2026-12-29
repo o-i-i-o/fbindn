@@ -1,6 +1,5 @@
 use actix_web::HttpRequest;
 use lazy_static::lazy_static;
-use parking_lot::RwLock;
 use std::collections::HashMap;
 
 // 定义支持的语言
@@ -90,6 +89,8 @@ lazy_static! {
         map.insert("check_config", "Check Configuration");
         map.insert("config_valid", "Configuration is valid");
         map.insert("view_logs", "View Logs");
+        map.insert("logs_title", "BIND9 Logs");
+        map.insert("close", "Close");
 
         map
     };
@@ -149,6 +150,8 @@ lazy_static! {
         map.insert("check_config", "检查配置");
         map.insert("config_valid", "配置有效");
         map.insert("view_logs", "查看日志");
+        map.insert("logs_title", "BIND9 日志");
+        map.insert("close", "关闭");
 
         map
     };

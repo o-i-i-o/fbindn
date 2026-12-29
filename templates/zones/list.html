@@ -2,20 +2,30 @@
 
 {% block content %}
 <div class="row">
-    <div class="col-md-12">
-        <h1>{{ title }}</h1>
-        
+    <div class="col-md-10">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h1 class="h3">{{ title }}</h1>
+            <a href="/zones/create" class="btn btn-primary">{{ t.create_zone }}</a>
+        </div>
+
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+        {% endif %}
+
         {% if zones | length == 0 %}
-            <div class="alert alert-info mt-3">No DNS zones found.</div>
+            <div class="alert alert-info">{{ t.zone_dir_not_exists }}</div>
         {% else %}
-            <div class="card mt-3">
+            <div class="card">
                 <div class="card-body">
                     <div class="table-responsive">
-                        <table class="table table-striped table-hover">
+                        <table class="table table-striped table-hover align-middle">
                             <thead>
                                 <tr>
-                                    <th>Zone Name</th>
-                                    <th>Actions</th>
+                                    <th>{{ t.zone_name }}</th>
+                                    <th>{{ t.actions }}</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -23,7 +33,12 @@
                                 <tr>
                                     <td>{{ zone }}</td>
                                     <td>
-                                        <a href="/zones/{{ zone }}" class="btn btn-sm btn-primary">Edit</a>
+                                        <div class="btn-group btn-group-sm">
+                                            <a href="/zones/{{ zone }}" class="btn btn-outline-primary">{{ t.edit }}</a>
+                                            <a href="/zones/{{ zone }}/check" class="btn btn-outline-secondary">{{ t.check_config }}</a>
+                                            <a href="/zones/{{ zone }}/delete" class="btn btn-outline-danger"
+                                               onclick="return confirm('Delete zone {{ zone }}?')">{{ t.delete }}</a>
+                                        </div>
                                     </td>
                                 </tr>
                                 {% endfor %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-8 mx-auto">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        <div class="card">
+            <div class="card-body">
+                <form action="{{ action }}" method="post">
+                    <div class="mb-3">
+                        <label for="zone_name" class="form-label">{{ t.zone_name }}</label>
+                        <input type="text" class="form-control" id="zone_name" name="zone_name"
+                               value="{% if zone_name %}{{ zone_name }}{% endif %}" required>
+                        <div class="form-text">例如：example.com</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="content" class="form-label">{{ t.zone_content }}</label>
+                        <textarea class="form-control monospace" id="content" name="content" rows="14">{% if content %}{{ content }}{% else %}
+$TTL 86400
+@   IN  SOA ns1.example.com. admin.example.com. (
+        2024010101 ; serial
+        3600       ; refresh
+        1800       ; retry
+        1209600    ; expire
+        86400 )    ; minimum
+
+    IN  NS  ns1.example.com.
+ns1 IN  A   127.0.0.1
+{% endif %}</textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <button type="submit" class="btn btn-primary">{{ t.save }}</button>
+                        <a href="/zones" class="btn btn-secondary ms-2">{{ t.cancel }}</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

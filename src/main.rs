@@ -32,9 +32,12 @@ fn main() -> std::io::Result<()> {
         let app_data = server::create_app_data(config.clone()).await;
 
         // 确保BIND9区域目录存在
-        let bind9_manager = app_data.bind9_manager.read().await;
+        let bind9_manager = app_data.bind9_manager.read();
         if let Err(e) = bind9_manager.ensure_zones_directory().await {
             error!("Failed to ensure zones directory exists: {}", e);
+        }
+        if let Err(e) = bind9_manager.ensure_config_file().await {
+            error!("Failed to ensure config file exists: {}", e);
         }
         drop(bind9_manager); // 提前释放读锁
 
@@ -45,7 +48,7 @@ fn main() -> std::io::Result<()> {
         HttpServer::new(move || {
             App::new()
                 .app_data(app_data.clone())
-                .configure_async(|cfg| server::config_routes(cfg, &app_data))
+                .configure(|cfg| server::config_routes(cfg, &app_data))
         })
         .bind(&server_address)?
         .run()

@@ -1,6 +1,5 @@
 use actix_session::Session;
 use bcrypt::{hash, verify, DEFAULT_COST};
-use log::warn;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -113,33 +112,42 @@ impl UserStore {
     pub fn update(&self, id: &str, update: UpdateUser) -> Result<(), String> {
         let mut users = self.users.write();
 
-        // 检查用户是否存在
-        let user = users
-            .get_mut(id)
-            .ok_or_else(|| "User not found".to_string())?;
+        // 先读取目标用户信息并做校验，避免同时持有可变/不可变借用
+        let Some(existing) = users.get(id) else {
+            return Err("User not found".to_string());
+        };
+        let target_is_admin = existing.is_admin;
+        let admin_count = users.values().filter(|u| u.is_admin).count();
+
+        // 更新管理员状态（如果提供）：确保至少有一个管理员
+        if let Some(is_admin) = update.is_admin {
+            if !is_admin && target_is_admin && admin_count <= 1 {
+                return Err("Cannot remove the last admin user".to_string());
+            }
+        }
 
         // 更新密码（如果提供）
-        if let Some(password) = &update.password {
-            if !password.is_empty() {
+        let new_hash = match &update.password {
+            Some(password) if !password.is_empty() => {
                 // 验证密码复杂度
                 if password.len() < 8 {
                     return Err("Password must be at least 8 characters long".to_string());
                 }
 
                 // 同步哈希密码（在实际应用中可以改为异步）
-                user.password_hash = hash(password, DEFAULT_COST)
-                    .map_err(|e| format!("Failed to hash password: {}", e))?;
+                Some(
+                    hash(password, DEFAULT_COST)
+                        .map_err(|e| format!("Failed to hash password: {}", e))?,
+                )
             }
+            _ => None,
+        };
+
+        let user = users.get_mut(id).expect("user existence checked above");
+        if let Some(password_hash) = new_hash {
+            user.password_hash = password_hash;
         }
-
-        // 更新管理员状态（如果提供）
         if let Some(is_admin) = update.is_admin {
-            // 确保至少有一个管理员
-            let admin_count = users.values().filter(|u| u.is_admin).count();
-            if !is_admin && user.is_admin && admin_count <= 1 {
-                return Err("Cannot remove the last admin user".to_string());
-            }
-
             user.is_admin = is_admin;
         }
 
@@ -191,7 +199,7 @@ pub fn is_authenticated(session: &Session) -> bool {
 // 设置认证状态
 pub fn set_authenticated(session: &Session, username: &str) -> Result<(), actix_web::error::Error> {
     if username.is_empty() {
-        session.remove("username")?;
+        session.remove("username");
     } else {
         session.insert("username", username.to_string())?;
     }

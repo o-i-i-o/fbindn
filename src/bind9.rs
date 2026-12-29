@@ -1,9 +1,6 @@
 use super::config::Config;
 use anyhow::{anyhow, Result};
-use lru_cache::LruCache;
-use parking_lot::RwLock;
 use std::path::Path;
-use std::sync::Arc;
 use tokio::fs;
 use tokio::process::Command;
 
@@ -12,18 +9,7 @@ pub struct Bind9Manager {
     config_path: String,
     zones_path: String,
     service_name: String,
-    // 缓存区域文件内容（key: 区域名，value: 内容），容量设为32
-    zone_cache: Arc<RwLock<LruCache<String, String>>>,
 }
-
-// 首次运行时写入的默认配置文件
-const DEFAULT_NAMED_CONF: &str = r#"// BIND9 main configuration
-options {
-    directory "/var/cache/bind";
-    recursion yes;
-    listen-on { any; };
-};
-"#;
 
 impl Bind9Manager {
     pub fn new(config: Config) -> Self {
@@ -31,8 +17,17 @@ impl Bind9Manager {
             config_path: config.bind9.config_path,
             zones_path: config.bind9.zones_path,
             service_name: config.bind9.service_name,
-            zone_cache: Arc::new(RwLock::new(LruCache::new(32))), // 最多缓存32个区域文件
         }
+    }
+
+    // 获取区域文件目录路径
+    pub fn zones_path(&self) -> &str {
+        &self.zones_path
+    }
+
+    // 检查区域文件是否存在
+    pub fn zone_file_exists(&self, zone_file: &str) -> bool {
+        Path::new(&self.zones_path).join(zone_file).exists()
     }
 
     // 检查区域目录是否存在，不存在则创建
@@ -69,13 +64,6 @@ impl Bind9Manager {
         Ok(())
     }
 
-    // 异步读取BIND9主配置
-    pub async fn read_config(&self) -> Result<String> {
-        fs::read_to_string(&self.config_path)
-            .await
-            .map_err(|e| anyhow!("Failed to read config file: {}", e))
-    }
-
     // 异步写入BIND9主配置（已存在时先创建备份）
     pub async fn write_config(&self, content: &str) -> Result<()> {
         // 创建配置备份（文件不存在时跳过，例如首次运行）
@@ -93,7 +81,7 @@ impl Bind9Manager {
     }
 
     // 异步列出所有区域文件
-    pub async fn list_zones(&self) -> Result<Vec<String>> {
+    pub async fn list_zone_files(&self) -> Result<Vec<String>> {
         // 先尝试创建目录
         let _ = self.ensure_zones_directory().await;
 
@@ -123,36 +111,20 @@ impl Bind9Manager {
         Ok(zones)
     }
 
-    // 读取区域文件内容（优先从缓存获取）
+    // 异步读取区域文件内容
     pub async fn read_zone(&self, zone_name: &str) -> Result<String> {
-        // 尝试从缓存读取
-        let cache_key = zone_name.to_string();
-        {
-            let mut cache = self.zone_cache.write();
-            if let Some(content) = cache.get_mut(&cache_key) {
-                return Ok(content.clone());
-            }
-        } // 释放锁，避免阻塞其他操作
-
-        // 缓存未命中，读取磁盘并更新缓存
         let zone_path = Path::new(&self.zones_path).join(zone_name);
 
         if !zone_path.exists() {
             return Err(anyhow!("Zone file not found: {}", zone_name));
         }
 
-        let content = fs::read_to_string(zone_path)
+        fs::read_to_string(zone_path)
             .await
-            .map_err(|e| anyhow!("Failed to read zone file: {}", e))?;
-
-        // 更新缓存
-        let mut cache = self.zone_cache.write();
-        cache.insert(zone_name.to_string(), content.clone());
-
-        Ok(content)
+            .map_err(|e| anyhow!("Failed to read zone file: {}", e))
     }
 
-    // 写入区域文件并更新缓存
+    // 异步写入区域文件
     pub async fn write_zone(&self, zone_name: &str, content: &str) -> Result<()> {
         self.ensure_zones_directory().await?;
 
@@ -170,10 +142,6 @@ impl Bind9Manager {
         fs::write(zone_path, content)
             .await
             .map_err(|e| anyhow!("Failed to write zone file: {}", e))?;
-
-        // 更新缓存
-        let mut cache = self.zone_cache.write();
-        cache.insert(zone_name.to_string(), content.to_string());
 
         Ok(())
     }
@@ -193,14 +161,10 @@ impl Bind9Manager {
             .await
             .map_err(|e| anyhow!("Failed to create zone file: {}", e))?;
 
-        // 添加到缓存
-        let mut cache = self.zone_cache.write();
-        cache.insert(zone_name.to_string(), content.to_string());
-
         Ok(())
     }
 
-    // 删除区域文件并从缓存移除
+    // 删除区域文件
     pub async fn delete_zone(&self, zone_name: &str) -> Result<()> {
         let zone_path = Path::new(&self.zones_path).join(zone_name);
 
@@ -211,10 +175,6 @@ impl Bind9Manager {
         fs::remove_file(zone_path)
             .await
             .map_err(|e| anyhow!("Failed to delete zone file: {}", e))?;
-
-        // 从缓存移除
-        let mut cache = self.zone_cache.write();
-        cache.remove(zone_name);
 
         Ok(())
     }
@@ -249,10 +209,41 @@ impl Bind9Manager {
             .await?;
 
         if output.status.success() {
-            Ok("Zone file is valid".to_string())
+            Ok(String::from_utf8_lossy(&output.stdout).to_string())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             Err(anyhow!("Zone file error: {}", stderr))
+        }
+    }
+
+    // dig 诊断查询
+    pub async fn dig(
+        &self,
+        server: &str,
+        name: &str,
+        rtype: &str,
+        short: bool,
+    ) -> Result<String> {
+        let mut cmd = Command::new("dig");
+        if !server.trim().is_empty() {
+            cmd.arg(format!("@{}", server.trim()));
+        }
+        cmd.arg(name);
+        if !rtype.trim().is_empty() {
+            cmd.arg(rtype.trim());
+        }
+        if short {
+            cmd.arg("+short");
+        }
+
+        let output = cmd.output().await?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if output.status.success() {
+            Ok(stdout.to_string())
+        } else {
+            Err(anyhow!("dig error: {}", stderr))
         }
     }
 
@@ -363,3 +354,12 @@ impl Bind9Manager {
         }
     }
 }
+
+// 首次运行时写入的默认配置文件
+const DEFAULT_NAMED_CONF: &str = r#"// BIND9 main configuration
+options {
+    directory "/var/cache/bind";
+    recursion yes;
+    listen-on { any; };
+};
+"#;

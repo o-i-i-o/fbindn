@@ -12,6 +12,13 @@ pub struct Config {
     pub session: SessionConfig,
     #[serde(default)]
     pub redis: RedisConfig,
+    #[serde(default)]
+    pub storage: StorageConfig,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct StorageConfig {
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -88,6 +95,14 @@ impl Config {
     // 获取会话过期时间（小时）
     pub fn get_session_ttl(&self) -> u64 {
         self.session.ttl_hours.unwrap_or(24)
+    }
+
+    // 获取SQLite数据库文件路径
+    pub fn get_storage_path(&self) -> String {
+        self.storage
+            .path
+            .clone()
+            .unwrap_or_else(|| "data/webadmin.db".to_string())
     }
 }
 

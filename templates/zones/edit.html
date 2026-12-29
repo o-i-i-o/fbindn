@@ -2,10 +2,13 @@
 
 {% block content %}
 <div class="row">
-    <div class="col-md-12">
+    <div class="col-md-10">
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h1 class="h3">{{ title }}</h1>
-            <a href="/zones" class="btn btn-outline-secondary btn-sm">{{ t.cancel }}</a>
+            <div class="d-flex gap-2">
+                <a href="/zones/{{ zone.name }}/check" class="btn btn-outline-secondary btn-sm">{{ t.check_config }}</a>
+                <a href="/zones" class="btn btn-outline-secondary btn-sm">{{ t.cancel }}</a>
+            </div>
         </div>
 
         {% if message %}
@@ -15,41 +18,206 @@
             <div class="alert alert-danger">{{ error }}</div>
         {% endif %}
 
-        <form action="/zones/{{ zone }}/save" method="post">
-            <div class="card">
+        <form action="/zones/{{ zone.name }}/save" method="post" id="zoneForm">
+            <input type="hidden" name="record_data" id="recordData" value="">
+            <div class="card mb-3">
+                <div class="card-header">区域设置</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-3">
+                        <label class="form-label" for="zone_type">区域类型</label>
+                        <select class="form-select" id="zone_type" name="zone_type">
+                            {% for t in ['master','slave','forward'] %}
+                            <option value="{{ t }}" {% if zone.zone_type == t %}selected{% endif %}>{{ t }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="default_ttl">默认 TTL（秒）</label>
+                        <input type="number" class="form-control" id="default_ttl" name="default_ttl" value="{{ zone.default_ttl }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="notify">notify</label>
+                        <select class="form-select" id="notify" name="notify">
+                            {% set nt = zone.notify %}
+                            <option value="" {% if nt == '' %}selected{% endif %}>未设置</option>
+                            <option value="yes" {% if nt == 'yes' %}selected{% endif %}>yes</option>
+                            <option value="no" {% if nt == 'no' %}selected{% endif %}>no</option>
+                            <option value="explicit" {% if nt == 'explicit' %}selected{% endif %}>explicit</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="also_notify">also-notify（IP 列表）</label>
+                        <input type="text" class="form-control" id="also_notify" name="also_notify" value="{{ zone.also_notify }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="allow_transfer">allow-transfer</label>
+                        <input type="text" class="form-control" id="allow_transfer" name="allow_transfer" value="{{ zone.allow_transfer }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="allow_update">allow-update</label>
+                        <input type="text" class="form-control" id="allow_update" name="allow_update" value="{{ zone.allow_update }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="allow_query">allow-query</label>
+                        <input type="text" class="form-control" id="allow_query" name="allow_query" value="{{ zone.allow_query }}">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">slave / forward 参数</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="masters">masters（slave 用）</label>
+                        <input type="text" class="form-control" id="masters" name="masters" value="{{ zone.masters }}">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label" for="forward">forward</label>
+                        <select class="form-select" id="forward" name="forward">
+                            {% set fw = zone.forward %}
+                            <option value="first" {% if fw == 'first' %}selected{% endif %}>first</option>
+                            <option value="only" {% if fw == 'only' %}selected{% endif %}>only</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="forwarders">forwarders（forward 用）</label>
+                        <input type="text" class="form-control" id="forwarders" name="forwarders" value="{{ zone.forwarders }}">
+                    </div>
+                    <div class="col-md-12">
+                        <label class="form-label" for="extra_options">zone 块附加指令（named.conf，每行一条）</label>
+                        <textarea class="form-control monospace" id="extra_options" name="extra_options" rows="2">{{ zone.extra_options }}</textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3" id="soaCard">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>SOA 记录（master）</span>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="auto_serial" value="on" id="auto_serial">
+                        <label class="form-check-label" for="auto_serial">自动重置 serial（按日期）</label>
+                    </div>
+                </div>
+                <div class="card-body row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="primary_ns">primary NS</label>
+                        <input type="text" class="form-control" id="primary_ns" name="primary_ns" value="{{ zone.primary_ns }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="admin_email">管理员邮箱（RNAME）</label>
+                        <input type="text" class="form-control" id="admin_email" name="admin_email" value="{{ zone.admin_email }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="serial">serial</label>
+                        <input type="number" class="form-control" id="serial" name="serial" value="{{ zone.serial }}">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label" for="refresh">refresh</label>
+                        <input type="number" class="form-control" id="refresh" name="refresh" value="{{ zone.refresh }}">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label" for="retry">retry</label>
+                        <input type="number" class="form-control" id="retry" name="retry" value="{{ zone.retry }}">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label" for="expire">expire</label>
+                        <input type="number" class="form-control" id="expire" name="expire" value="{{ zone.expire }}">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label" for="minimum">minimum</label>
+                        <input type="number" class="form-control" id="minimum" name="minimum" value="{{ zone.minimum }}">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>资源记录</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="addRecordRow()">+ 添加记录</button>
+                </div>
                 <div class="card-body">
-                    <div class="mb-0">
-                        <textarea class="form-control monospace" id="content" name="content" rows="20">{{ content }}</textarea>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle" id="recordsTable">
+                            <thead>
+                                <tr>
+                                    <th style="width:20%">名称（@ = 区域本身）</th>
+                                    <th style="width:12%">TTL（0=默认）</th>
+                                    <th style="width:12%">类型</th>
+                                    <th>值</th>
+                                    <th style="width:5%"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="recordsBody">
+                                {% for rec in records %}
+                                <tr>
+                                    <td><input type="text" class="form-control form-control-sm" name="record_name" value="{{ rec.name }}"></td>
+                                    <td><input type="number" class="form-control form-control-sm" name="record_ttl" value="{{ rec.ttl }}"></td>
+                                    <td>
+                                        <select class="form-select form-select-sm" name="record_type">
+                                            {% for t in ['A','AAAA','CNAME','MX','NS','TXT','PTR','SRV','CAA','SOA','SPF','DNAME','DS','DNSKEY','NAPTR','SSHFP','TLSA','SVCB','HTTPS','HINFO','LOC','RP'] %}
+                                            <option value="{{ t }}" {% if rec.rtype == t %}selected{% endif %}>{{ t }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </td>
+                                    <td><input type="text" class="form-control form-control-sm" name="record_value" value="{{ rec.value }}"></td>
+                                    <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeRow(this)">×</button></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </div>
 
-            <!-- 保存确认对话框 -->
-            <div class="modal fade" id="saveConfirmation" tabindex="-1" aria-hidden="true">
-                <div class="modal-dialog">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h5 class="modal-title">{{ t.save }}</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                        </div>
-                        <div class="modal-body">
-                            <p>确认保存区域文件？保存后将重新加载 BIND9。</p>
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t.cancel }}</button>
-                            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
-                        </div>
-                    </div>
+            <div class="card mb-3">
+                <div class="card-header">zone 文件附加内容（无法结构化解析的原始行，原样保留在文件末尾）</div>
+                <div class="card-body">
+                    <textarea class="form-control monospace" name="file_extras" rows="3">{{ zone.file_extras }}</textarea>
                 </div>
             </div>
 
-            <div class="mt-3 d-flex gap-2">
-                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#saveConfirmation">
-                    {{ t.save }}
-                </button>
-                <a href="/zones/{{ zone }}/check" class="btn btn-outline-secondary">{{ t.check_config }}</a>
-            </div>
+            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
         </form>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var RECORD_TYPES = ['A','AAAA','CNAME','MX','NS','TXT','PTR','SRV','CAA','SPF','DNAME','DS','SSHFP','TLSA','SVCB','HTTPS','HINFO','LOC','RP'];
+
+// 提交前将记录表序列化为 JSON
+document.getElementById('zoneForm').addEventListener('submit', function() {
+    var rows = [];
+    document.querySelectorAll('#recordsBody tr').forEach(function(tr) {
+        var inputs = tr.querySelectorAll('input, select');
+        if (!inputs[0]) return;
+        rows.push({
+            name: inputs[0].value,
+            ttl: parseInt(inputs[1].value, 10) || 0,
+            rtype: inputs[2].value,
+            value: inputs[3].value
+        });
+    });
+    document.getElementById('recordData').value = JSON.stringify(rows);
+});
+
+function addRecordRow() {
+    var tbody = document.getElementById('recordsBody');
+    var tr = document.createElement('tr');
+    tr.innerHTML =
+        '<td><input type="text" class="form-control form-control-sm" name="record_name" value="@"></td>' +
+        '<td><input type="number" class="form-control form-control-sm" name="record_ttl" value="0"></td>' +
+        '<td><select class="form-select form-select-sm" name="record_type">' +
+        RECORD_TYPES.map(function(t) { return '<option value="' + t + '">' + t + '</option>'; }).join('') +
+        '</select></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="record_value"></td>' +
+        '<td><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeRow(this)">×</button></td>';
+    tbody.appendChild(tr);
+}
+
+function removeRow(btn) {
+    btn.closest('tr').remove();
+}
+</script>
 {% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        <div class="card mb-3">
+            <div class="card-body">
+                <form action="/tools/dig" method="get" class="row g-3 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label" for="server">DNS 服务器（留空=系统默认）</label>
+                        <input type="text" class="form-control" id="server" name="server"
+                               value="{{ server }}" placeholder="127.0.0.1 或 8.8.8.8">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="name">域名</label>
+                        <input type="text" class="form-control" id="name" name="name"
+                               value="{{ name }}" placeholder="example.com" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="rtype">记录类型</label>
+                        <select class="form-select" id="rtype" name="rtype">
+                            {% set rt = rtype | default(value='A') %}
+                            {% for t in ['A','AAAA','CNAME','MX','NS','TXT','PTR','SRV','SOA','CAA','ANY'] %}
+                            <option value="{{ t }}" {% if rt == t %}selected{% endif %}>{{ t }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-2 d-flex align-items-center gap-3">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="short" value="on">
+                            <label class="form-check-label">+short</label>
+                        </div>
+                        <button type="submit" class="btn btn-primary">dig</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        {% if result is defined and result %}
+        <div class="card">
+            <div class="card-header">查询结果</div>
+            <div class="card-body">
+                <pre class="status-output mb-0">{{ result }}</pre>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

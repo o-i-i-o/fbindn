@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+        {% endif %}
+
+        <form action="/options/save" method="post" id="optionsForm">
+            <input type="hidden" name="acl_data" id="aclData" value="">
+
+            <div class="card mb-3">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>ACL 定义（命名访问控制列表，可在 allow-* 中引用）</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="addAclRow()">+ 添加 ACL</button>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle" id="aclTable">
+                            <thead>
+                                <tr>
+                                    <th style="width:25%">名称</th>
+                                    <th>匹配列表（IP/网段/any/localhost，空格分隔）</th>
+                                    <th style="width:5%"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="aclBody">
+                                {% for acl in acls %}
+                                <tr>
+                                    <td><input type="text" class="form-control form-control-sm" name="acl_name" value="{{ acl.name }}"></td>
+                                    <td><input type="text" class="form-control form-control-sm" name="acl_match" value="{{ acl.match_list }}"></td>
+                                    <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('tr').remove()">×</button></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">监听</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-2">
+                        <label class="form-label" for="listen_port">监听端口</label>
+                        <input type="number" class="form-control" id="listen_port" name="listen_port"
+                               value="{{ o.listen_port | default(value='53') }}" placeholder="53">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label" for="listen_on">listen-on（IPv4，逗号/空格分隔，留空=any）</label>
+                        <input type="text" class="form-control" id="listen_on" name="listen_on"
+                               value="{{ o.listen_on }}" placeholder="127.0.0.1, 192.168.1.10">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label" for="listen_on_v6">listen-on-v6（IPv6，留空=不配置）</label>
+                        <input type="text" class="form-control" id="listen_on_v6" name="listen_on_v6"
+                               value="{{ o.listen_on_v6 }}" placeholder="::1; any">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">递归与访问控制</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-3">
+                        <label class="form-label" for="recursion">recursion</label>
+                        <select class="form-select" id="recursion" name="recursion">
+                            {% set rv = o.recursion | default(value='') %}
+                            <option value="" {% if rv == '' %}selected{% endif %}>未设置（默认 yes）</option>
+                            <option value="yes" {% if rv == 'yes' %}selected{% endif %}>yes</option>
+                            <option value="no" {% if rv == 'no' %}selected{% endif %}>no</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="dnssec_validation">dnssec-validation</label>
+                        <select class="form-select" id="dnssec_validation" name="dnssec_validation">
+                            {% set dv = o.dnssec_validation | default(value='') %}
+                            <option value="" {% if dv == '' %}selected{% endif %}>未设置</option>
+                            <option value="yes" {% if dv == 'yes' %}selected{% endif %}>yes</option>
+                            <option value="no" {% if dv == 'no' %}selected{% endif %}>no</option>
+                            <option value="auto" {% if dv == 'auto' %}selected{% endif %}>auto</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="empty_zones_enable">empty-zones-enable</label>
+                        <select class="form-select" id="empty_zones_enable" name="empty_zones_enable">
+                            {% set ez = o.empty_zones_enable | default(value='') %}
+                            <option value="" {% if ez == '' %}selected{% endif %}>未设置</option>
+                            <option value="yes" {% if ez == 'yes' %}selected{% endif %}>yes</option>
+                            <option value="no" {% if ez == 'no' %}selected{% endif %}>no</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="minimal_responses">minimal-responses</label>
+                        <select class="form-select" id="minimal_responses" name="minimal_responses">
+                            {% set mr = o.minimal_responses | default(value='') %}
+                            <option value="" {% if mr == '' %}selected{% endif %}>未设置</option>
+                            <option value="yes" {% if mr == 'yes' %}selected{% endif %}>yes</option>
+                            <option value="no" {% if mr == 'no' %}selected{% endif %}>no</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="allow_query">allow-query（如：any / localhost localnets / 自定义ACL名）</label>
+                        <input type="text" class="form-control" id="allow_query" name="allow_query" value="{{ o.allow_query }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="allow_recursion">allow-recursion</label>
+                        <input type="text" class="form-control" id="allow_recursion" name="allow_recursion" value="{{ o.allow_recursion }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="allow_transfer">allow-transfer</label>
+                        <input type="text" class="form-control" id="allow_transfer" name="allow_transfer" value="{{ o.allow_transfer }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="allow_update">allow-update</label>
+                        <input type="text" class="form-control" id="allow_update" name="allow_update" value="{{ o.allow_update }}">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">转发</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-8">
+                        <label class="form-label" for="forwarders">forwarders（上游DNS，逗号/空格分隔）</label>
+                        <input type="text" class="form-control" id="forwarders" name="forwarders"
+                               value="{{ o.forwarders }}" placeholder="8.8.8.8, 114.114.114.114">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="forward_only">forward 模式</label>
+                        <select class="form-select" id="forward_only" name="forward_only">
+                            {% set fo = o.forward_only | default(value='') %}
+                            <option value="" {% if fo == '' %}selected{% endif %}>未设置</option>
+                            <option value="no" {% if fo == 'no' %}selected{% endif %}>first（先转发，失败则递归）</option>
+                            <option value="yes" {% if fo == 'yes' %}selected{% endif %}>only（仅转发）</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">其他</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label" for="directory">directory（工作目录）</label>
+                        <input type="text" class="form-control" id="directory" name="directory"
+                               value="{{ o.directory }}" placeholder="/var/cache/bind">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="max_cache_size">max-cache-size</label>
+                        <input type="text" class="form-control" id="max_cache_size" name="max_cache_size"
+                               value="{{ o.max_cache_size }}" placeholder="如 512M">
+                    </div>
+                    <div class="col-md-12">
+                        <label class="form-label" for="extra_options">其他 options 指令（每行一条，原样输出，可覆盖所有 BIND9 功能）</label>
+                        <textarea class="form-control monospace" id="extra_options" name="extra_options" rows="4"
+                                  placeholder="max-cache-ttl 604800;&#10;check-names fail;">{{ o.extra_options }}</textarea>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
+            <a href="/config" class="btn btn-outline-secondary">{{ t.config_title }}</a>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// 提交前将 ACL 行序列化为 JSON
+document.getElementById('optionsForm').addEventListener('submit', function() {
+    var acls = [];
+    document.querySelectorAll('#aclBody tr').forEach(function(tr) {
+        var inputs = tr.querySelectorAll('input');
+        if (!inputs[0]) return;
+        var name = inputs[0].value.trim();
+        if (!name) return;
+        acls.push({ name: name, match_list: inputs[1].value });
+    });
+    document.getElementById('aclData').value = JSON.stringify(acls);
+});
+
+function addAclRow() {
+    var tbody = document.getElementById('aclBody');
+    var tr = document.createElement('tr');
+    tr.innerHTML =
+        '<td><input type="text" class="form-control form-control-sm" name="acl_name" placeholder="trusted-nets"></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="acl_match" placeholder="10.0.0.0/8 localhost"></td>' +
+        '<td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest(\'tr\').remove()">×</button></td>';
+    tbody.appendChild(tr);
+}
+</script>
+{% endblock %}

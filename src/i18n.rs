@@ -3,6 +3,7 @@ use lazy_static::lazy_static;
 use std::collections::HashMap;
 
 // 定义支持的语言
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Chinese,
@@ -91,6 +92,9 @@ lazy_static! {
         map.insert("view_logs", "View Logs");
         map.insert("logs_title", "BIND9 Logs");
         map.insert("close", "Close");
+        map.insert("options_title", "Global Options");
+        map.insert("logging_title", "Logging Configuration");
+        map.insert("diagnostics_title", "Diagnostics Tools");
 
         map
     };
@@ -152,6 +156,9 @@ lazy_static! {
         map.insert("view_logs", "查看日志");
         map.insert("logs_title", "BIND9 日志");
         map.insert("close", "关闭");
+        map.insert("options_title", "全局选项");
+        map.insert("logging_title", "日志配置");
+        map.insert("diagnostics_title", "诊断工具");
 
         map
     };

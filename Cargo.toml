@@ -19,7 +19,7 @@ rand = "0.10"
 lazy_static = "1.5"
 uuid = { version = "1.30", features = ["v4"] }
 tokio = { version = "1.55", features = ["full"] }  # 异步运行时
-lru-cache = "0.1.2"  # LRU缓存
+rusqlite = { version = "0.32", features = ["bundled"] }  # SQLite存储
 parking_lot = "0.13"  # 更高效的同步原语
 
 [profile.release]

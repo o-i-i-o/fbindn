@@ -7,6 +7,7 @@ use tokio::runtime::Runtime;
 mod auth;
 mod bind9;
 mod config;
+mod db;
 mod i18n;
 mod server;
 

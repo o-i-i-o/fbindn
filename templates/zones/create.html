@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+            <a href="/zones" class="btn btn-outline-secondary">{{ t.cancel }}</a>
+        {% else %}
+        <form action="{{ action }}" method="post" id="createZoneForm">
+            <div class="card mb-3">
+                <div class="card-body row g-3">
+                    <div class="col-md-5">
+                        <label class="form-label" for="zone_name">{{ t.zone_name }}</label>
+                        <input type="text" class="form-control" id="zone_name" name="zone_name"
+                               value="{% if zone_name %}{{ zone_name }}{% endif %}" placeholder="example.com" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="zone_type">区域类型</label>
+                        <select class="form-select" id="zone_type" name="zone_type">
+                            {% set zt = zone_type | default(value='master') %}
+                            <option value="master" {% if zt == 'master' %}selected{% endif %}>master（主区域）</option>
+                            <option value="slave" {% if zt == 'slave' %}selected{% endif %}>slave（从区域）</option>
+                            <option value="forward" {% if zt == 'forward' %}selected{% endif %}>forward（转发区域）</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="default_ttl">默认 TTL（秒）</label>
+                        <input type="number" class="form-control" id="default_ttl" name="default_ttl" value="86400">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3" id="masterSection">
+                <div class="card-header">master 区域：SOA 初始值</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="primary_ns">主名称服务器（primary NS）</label>
+                        <input type="text" class="form-control" id="primary_ns" name="primary_ns" placeholder="ns1.example.com">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="admin_email">管理员邮箱（SOA RNAME）</label>
+                        <input type="text" class="form-control" id="admin_email" name="admin_email" placeholder="admin.example.com">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="ns_ip">主 NS 的 IP（可选，自动生成 A 记录）</label>
+                        <input type="text" class="form-control" id="ns_ip" name="ns_ip" placeholder="192.168.1.10">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3 d-none" id="slaveSection">
+                <div class="card-header">slave 区域</div>
+                <div class="card-body">
+                    <label class="form-label" for="masters">masters（主服务器 IP，逗号/空格分隔）</label>
+                    <input type="text" class="form-control" id="masters" name="masters" placeholder="192.168.1.10 192.168.1.11">
+                </div>
+            </div>
+
+            <div class="card mb-3 d-none" id="forwardSection">
+                <div class="card-header">forward 区域</div>
+                <div class="card-body row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="forward">forward 模式</label>
+                        <select class="form-select" id="forward" name="forward">
+                            <option value="first">first</option>
+                            <option value="only">only</option>
+                        </select>
+                    </div>
+                    <div class="col-md-8">
+                        <label class="form-label" for="forwarders">forwarders（逗号/空格分隔）</label>
+                        <input type="text" class="form-control" id="forwarders" name="forwarders" placeholder="8.8.8.8 1.1.1.1">
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
+            <a href="/zones" class="btn btn-secondary">{{ t.cancel }}</a>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// 按区域类型切换表单分区
+function toggleSections() {
+    var type = document.getElementById('zone_type').value;
+    document.getElementById('masterSection').classList.toggle('d-none', type !== 'master');
+    document.getElementById('slaveSection').classList.toggle('d-none', type !== 'slave');
+    document.getElementById('forwardSection').classList.toggle('d-none', type !== 'forward');
+}
+document.getElementById('zone_type').addEventListener('change', toggleSections);
+toggleSections();
+</script>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+        {% endif %}
+
+        <form action="/logging/save" method="post">
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="enable" name="enable"
+                               {% if o.enable == 'yes' %}checked{% endif %}>
+                        <label class="form-check-label" for="enable">启用 logging 配置块</label>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="queries_file">查询日志文件路径（category queries）</label>
+                            <input type="text" class="form-control" id="queries_file" name="queries_file"
+                                   value="{{ o.queries_file }}" placeholder="/var/log/named/queries.log">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="queries_severity">查询日志级别</label>
+                            <select class="form-select" id="queries_severity" name="queries_severity">
+                                {% set qs = o.queries_severity | default(value='info') %}
+                                {% for level in ['dynamic','info','notice','warning','error','critical'] %}
+                                <option value="{{ level }}" {% if qs == level %}selected{% endif %}>{{ level }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="default_severity">default 类别级别（可选）</label>
+                            <select class="form-select" id="default_severity" name="default_severity">
+                                {% set ds = o.default_severity | default(value='') %}
+                                <option value="" {% if ds == '' %}selected{% endif %}>未设置</option>
+                                {% for level in ['dynamic','info','notice','warning','error','critical'] %}
+                                <option value="{{ level }}" {% if ds == level %}selected{% endif %}>{{ level }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-12">
+                            <label class="form-label" for="extra">自定义 logging 块内容（非空时替代上方简单配置，每行一条指令）</label>
+                            <textarea class="form-control monospace" id="extra" name="extra" rows="6"
+                                      placeholder="channel my_log { file &quot;/var/log/named/custom.log&quot;; severity info; };&#10;category queries { my_log; };">{{ o.extra }}</textarea>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
+            <a href="/logs" class="btn btn-outline-secondary">{{ t.view_logs }}</a>
+        </form>
+    </div>
+</div>
+{% endblock %}

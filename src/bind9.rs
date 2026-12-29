@@ -267,7 +267,7 @@ impl Bind9Manager {
                 if output.status.success() {
                     let logs = String::from_utf8_lossy(&output.stdout);
                     return Ok(format!(
-                        "（日志文件 {} 不存在，以下为 /var/log/syslog）\n{}",
+                        "(log file {} not found, showing /var/log/syslog)\n{}",
                         path, logs
                     ));
                 }

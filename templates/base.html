@@ -39,6 +39,15 @@
                     <li class="nav-item"><a class="nav-link" href="/users">{{ t.users_title }}</a></li>
                 </ul>
                 <ul class="navbar-nav">
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            🌐
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li><a class="dropdown-item" href="#" onclick="setLang('zh')">中文</a></li>
+                            <li><a class="dropdown-item" href="#" onclick="setLang('en')">English</a></li>
+                        </ul>
+                    </li>
                     <li class="nav-item"><a class="nav-link" href="/logout">{{ t.logout }}</a></li>
                 </ul>
             </div>
@@ -52,6 +61,13 @@
 
     <script src="/static/js/jquery-3.7.1.min.js"></script>
     <script src="/static/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // 切换语言：写入 Cookie 后刷新，后端按 Cookie 决定语言
+        function setLang(lang) {
+            document.cookie = 'lang=' + lang + ';path=/;max-age=31536000';
+            location.reload();
+        }
+    </script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

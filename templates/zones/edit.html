@@ -20,54 +20,55 @@
 
         <form action="/zones/{{ zone.name }}/save" method="post" id="zoneForm">
             <input type="hidden" name="record_data" id="recordData" value="">
+
             <div class="card mb-3">
-                <div class="card-header">区域设置</div>
+                <div class="card-header">{{ t.zone_settings }}</div>
                 <div class="card-body row g-3">
                     <div class="col-md-3">
-                        <label class="form-label" for="zone_type">区域类型</label>
+                        <label class="form-label" for="zone_type">{{ t.zone_type }}</label>
                         <select class="form-select" id="zone_type" name="zone_type">
-                            {% for t in ['master','slave','forward'] %}
-                            <option value="{{ t }}" {% if zone.zone_type == t %}selected{% endif %}>{{ t }}</option>
+                            {% for zt in ['master','slave','forward'] %}
+                            <option value="{{ zt }}" {% if zone.zone_type == zt %}selected{% endif %}>{{ zt }}</option>
                             {% endfor %}
                         </select>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="zone_view">所属视图</label>
+                        <label class="form-label" for="zone_view">{{ t.zone_view_label }}</label>
                         <select class="form-select" id="zone_view" name="view">
                             {% set zv = zone.view %}
-                            <option value="" {% if zv == '' %}selected{% endif %}>不使用视图</option>
+                            <option value="" {% if zv == '' %}selected{% endif %}>{{ t.no_view }}</option>
                             {% for v in views %}
                             <option value="{{ v.name }}" {% if zv == v.name %}selected{% endif %}>{{ v.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="default_ttl">默认 TTL（秒）</label>
+                        <label class="form-label" for="default_ttl">{{ t.default_ttl }}</label>
                         <input type="number" class="form-control" id="default_ttl" name="default_ttl" value="{{ zone.default_ttl }}">
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" for="notify">notify</label>
                         <select class="form-select" id="notify" name="notify">
                             {% set nt = zone.notify %}
-                            <option value="" {% if nt == '' %}selected{% endif %}>未设置</option>
+                            <option value="" {% if nt == '' %}selected{% endif %}>{{ t.unset }}</option>
                             <option value="yes" {% if nt == 'yes' %}selected{% endif %}>yes</option>
                             <option value="no" {% if nt == 'no' %}selected{% endif %}>no</option>
                             <option value="explicit" {% if nt == 'explicit' %}selected{% endif %}>explicit</option>
                         </select>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="also_notify">also-notify（IP 列表）</label>
+                        <label class="form-label" for="also_notify">also-notify</label>
                         <input type="text" class="form-control" id="also_notify" name="also_notify" value="{{ zone.also_notify }}">
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label" for="allow_transfer">allow-transfer</label>
                         <input type="text" class="form-control" id="allow_transfer" name="allow_transfer" value="{{ zone.allow_transfer }}">
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label" for="allow_update">allow-update</label>
                         <input type="text" class="form-control" id="allow_update" name="allow_update" value="{{ zone.allow_update }}">
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label" for="allow_query">allow-query</label>
                         <input type="text" class="form-control" id="allow_query" name="allow_query" value="{{ zone.allow_query }}">
                     </div>
@@ -75,14 +76,14 @@
             </div>
 
             <div class="card mb-3">
-                <div class="card-header">slave / forward 参数</div>
+                <div class="card-header">{{ t.slave_forward_params }}</div>
                 <div class="card-body row g-3">
                     <div class="col-md-4">
-                        <label class="form-label" for="masters">masters（slave 用）</label>
+                        <label class="form-label" for="masters">masters</label>
                         <input type="text" class="form-control" id="masters" name="masters" value="{{ zone.masters }}">
                     </div>
                     <div class="col-md-2">
-                        <label class="form-label" for="forward">forward</label>
+                        <label class="form-label" for="forward">{{ t.forward_mode }}</label>
                         <select class="form-select" id="forward" name="forward">
                             {% set fw = zone.forward %}
                             <option value="first" {% if fw == 'first' %}selected{% endif %}>first</option>
@@ -90,11 +91,11 @@
                         </select>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label" for="forwarders">forwarders（forward 用）</label>
+                        <label class="form-label" for="forwarders">forwarders</label>
                         <input type="text" class="form-control" id="forwarders" name="forwarders" value="{{ zone.forwarders }}">
                     </div>
                     <div class="col-md-12">
-                        <label class="form-label" for="extra_options">zone 块附加指令（named.conf，每行一条）</label>
+                        <label class="form-label" for="extra_options">{{ t.zone_extra }}</label>
                         <textarea class="form-control monospace" id="extra_options" name="extra_options" rows="2">{{ zone.extra_options }}</textarea>
                     </div>
                 </div>
@@ -102,19 +103,19 @@
 
             <div class="card mb-3" id="soaCard">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <span>SOA 记录（master）</span>
+                    <span>{{ t.soa_title }}（master）</span>
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" name="auto_serial" value="on" id="auto_serial">
-                        <label class="form-check-label" for="auto_serial">自动重置 serial（按日期）</label>
+                        <label class="form-check-label" for="auto_serial">{{ t.auto_serial }}</label>
                     </div>
                 </div>
                 <div class="card-body row g-3">
                     <div class="col-md-4">
-                        <label class="form-label" for="primary_ns">primary NS</label>
+                        <label class="form-label" for="primary_ns">{{ t.primary_ns }}</label>
                         <input type="text" class="form-control" id="primary_ns" name="primary_ns" value="{{ zone.primary_ns }}">
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label" for="admin_email">管理员邮箱（RNAME）</label>
+                        <label class="form-label" for="admin_email">{{ t.admin_email }}（RNAME）</label>
                         <input type="text" class="form-control" id="admin_email" name="admin_email" value="{{ zone.admin_email }}">
                     </div>
                     <div class="col-md-4">
@@ -142,18 +143,18 @@
 
             <div class="card mb-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <span>资源记录</span>
-                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="addRecordRow()">+ 添加记录</button>
+                    <span>{{ t.records }}</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="addRecordRow()">+ {{ t.add_record }}</button>
                 </div>
                 <div class="card-body">
                     <div class="table-responsive">
                         <table class="table table-sm align-middle" id="recordsTable">
                             <thead>
                                 <tr>
-                                    <th style="width:20%">名称（@ = 区域本身）</th>
-                                    <th style="width:12%">TTL（0=默认）</th>
-                                    <th style="width:12%">类型</th>
-                                    <th>值</th>
+                                    <th style="width:20%">{{ t.record_label }}</th>
+                                    <th style="width:12%">{{ t.record_ttl_label }}</th>
+                                    <th style="width:12%">{{ t.record_type }}</th>
+                                    <th>{{ t.record_value }}</th>
                                     <th style="width:5%"></th>
                                 </tr>
                             </thead>
@@ -180,7 +181,7 @@
             </div>
 
             <div class="card mb-3">
-                <div class="card-header">zone 文件附加内容（无法结构化解析的原始行，原样保留在文件末尾）</div>
+                <div class="card-header">{{ t.file_extras }}</div>
                 <div class="card-body">
                     <textarea class="form-control monospace" name="file_extras" rows="3">{{ zone.file_extras }}</textarea>
                 </div>

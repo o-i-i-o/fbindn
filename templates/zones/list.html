@@ -16,7 +16,7 @@
         {% endif %}
 
         {% if zones | length == 0 %}
-            <div class="alert alert-info">尚无区域，点击右上角创建。</div>
+            <div class="alert alert-info">{{ t.zone_list_empty }}</div>
         {% else %}
             <div class="card">
                 <div class="card-body">
@@ -25,8 +25,8 @@
                             <thead>
                                 <tr>
                                     <th>{{ t.zone_name }}</th>
-                                    <th>类型</th>
-                                    <th>视图</th>
+                                    <th>{{ t.type_label }}</th>
+                                    <th>{{ t.view_col }}</th>
                                     <th>{{ t.actions }}</th>
                                 </tr>
                             </thead>
@@ -42,7 +42,7 @@
                                         {% elif z.zone_type == 'forward' %}
                                             <span class="badge bg-warning text-dark">forward</span>
                                         {% else %}
-                                            <span class="badge bg-secondary">legacy</span>
+                                            <span class="badge bg-secondary">{{ t.legacy_badge }}</span>
                                         {% endif %}
                                     </td>
                                     <td>
@@ -53,7 +53,7 @@
                                             <a href="/zones/{{ z.name }}" class="btn btn-outline-primary">{{ t.edit }}</a>
                                             <a href="/zones/{{ z.name }}/check" class="btn btn-outline-secondary">{{ t.check_config }}</a>
                                             <a href="/zones/{{ z.name }}/delete" class="btn btn-outline-danger"
-                                               onclick="return confirm('Delete zone {{ z.name }}?')">{{ t.delete }}</a>
+                                               onclick="return confirm('{{ t.confirm_delete_zone }}')">{{ t.delete }}</a>
                                         </div>
                                     </td>
                                 </tr>

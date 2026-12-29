@@ -276,15 +276,18 @@ pub fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<AppData>
 }
 
 // 由数据库中的结构化配置生成并写入 named.conf，随后尝试 reload
-async fn apply_named_conf(data: &web::Data<AppData>) -> String {
+async fn apply_named_conf(
+    data: &web::Data<AppData>,
+    t: &std::collections::HashMap<&'static str, &'static str>,
+) -> String {
     let bind9 = data.bind9_manager.read();
     let content = data.db.generate_named_conf(&bind9.zones_path());
     if let Err(e) = bind9.write_config(&content).await {
-        return format!("配置文件写入失败: {}", e);
+        return format!("{}: {}", t.get("msg_conf_write_fail").unwrap(), e);
     }
     match bind9.reload().await {
-        Ok(_) => "named.conf 已生成，BIND9 已重新加载".to_string(),
-        Err(_) => "named.conf 已生成（BIND9 未运行，跳过重新加载）".to_string(),
+        Ok(_) => t.get("msg_conf_reload").unwrap().to_string(),
+        Err(_) => t.get("msg_conf_noreload").unwrap().to_string(),
     }
 }
 
@@ -602,7 +605,7 @@ async fn options_save(
                         String::new()
                     }
                 }
-                Err(e) => format!("{}: ACL 数据解析失败 {}", t.get("error").unwrap(), e),
+                Err(e) => format!("{}: {} {}", t.get("error").unwrap(), t.get("msg_acl_parse_fail").unwrap(), e),
             },
             None => String::new(),
         }
@@ -625,7 +628,7 @@ async fn options_save(
                     }
                 }
                 Err(e) => {
-                    message = format!("{}: 视图数据解析失败 {}", t.get("error").unwrap(), e);
+                    message = format!("{}: {} {}", t.get("error").unwrap(), t.get("msg_view_parse_fail").unwrap(), e);
                 }
             },
             None => {}
@@ -634,7 +637,7 @@ async fn options_save(
 
     // 全部保存成功后统一生成 named.conf 并尝试 reload
     if message.is_empty() {
-        message = apply_named_conf(&data).await;
+        message = apply_named_conf(&data, t).await;
     }
 
     // 保存后检查配置语法
@@ -758,9 +761,9 @@ async fn logging_save(
         error!("Failed to save logging: {}", e);
         format!("{}: {}", t.get("error").unwrap(), e)
     } else if kv[0].1 == "yes" {
-        apply_named_conf(&data).await
+        apply_named_conf(&data, t).await
     } else {
-        "日志配置已保存".to_string()
+        t.get("msg_logging_saved").unwrap().to_string()
     };
 
     let bind9 = data.bind9_manager.read();
@@ -868,10 +871,7 @@ async fn config_view(
     context.insert("title", t.get("config_title").unwrap());
     context.insert("content", &content);
     context.insert("t", &t);
-    context.insert(
-        "config_hint",
-        &"本文件由 Web 表单配置自动生成，请通过「全局选项」「区域管理」「日志配置」修改",
-    );
+    context.insert("config_hint", t.get("config_hint").unwrap());
 
     let rendered = data.tera.render("config.html", &context).map_err(|e| {
         error!("Template error: {}", e);
@@ -902,10 +902,7 @@ async fn check_config(
     context.insert("title", t.get("config_title").unwrap());
     context.insert("content", &content);
     context.insert("t", &t);
-    context.insert(
-        "config_hint",
-        &"本文件由 Web 表单配置自动生成，请通过「全局选项」「区域管理」「日志配置」修改",
-    );
+    context.insert("config_hint", t.get("config_hint").unwrap());
 
     match result {
         Ok(msg) => {
@@ -1235,11 +1232,11 @@ async fn create_zone(
     let zone_name = form.zone_name.trim().trim_end_matches('.').to_string();
 
     if let Err(e) = db::validate_zone_name(&zone_name) {
-        return render_create_error(data, &t, &form, &e.to_string()).await;
+        return render_create_error(data, t, &form, &e.to_string()).await;
     }
 
     if data.db.get_zone(&zone_name).is_some() {
-        return render_create_error(data, &t, &form, "Zone already exists in database").await;
+        return render_create_error(data, t, &form, t.get("err_zone_exists").unwrap()).await;
     }
 
     let zone_type = match form.zone_type.as_str() {
@@ -1354,8 +1351,8 @@ async fn create_zone(
     }
 
     let message = match save_error {
-        Some(e) => format!("区域已入库，但 zone 文件写入失败: {}", e),
-        None => apply_named_conf(&data).await,
+        Some(e) => format!("{}: {}", t.get("msg_zone_db_but_file_fail").unwrap(), e),
+        None => apply_named_conf(&data, t).await,
     };
 
     let mut context = Context::new();
@@ -1424,7 +1421,7 @@ async fn delete_zone(
 
     match db_result {
         Ok(_) => {
-            apply_named_conf(&data).await;
+            apply_named_conf(&data, t).await;
             Ok(HttpResponse::Found()
                 .append_header(("Location", "/zones"))
                 .finish())
@@ -1648,7 +1645,7 @@ async fn zone_save(
                     })
                     .collect(),
                 Err(e) => {
-                    return render_zone_error(&data, t, &zone_name, &format!("记录数据解析失败: {}", e)).await;
+                    return render_zone_error(&data, t, &zone_name, &format!("{}: {}", t.get("msg_record_parse_fail").unwrap(), e)).await;
                 }
             }
         }
@@ -1696,9 +1693,9 @@ async fn zone_save(
 
     match save_error {
         None => {
-            let mut message = apply_named_conf(&data).await;
+            let mut message = apply_named_conf(&data, t).await;
             if records_changed {
-                message = format!("{}（记录已更新）", message);
+                message = format!("{}{}", message, t.get("msg_records_updated").unwrap());
             }
             context.insert("message", &message);
         }

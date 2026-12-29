@@ -9,17 +9,17 @@
             <div class="card-body">
                 <form action="/tools/dig" method="get" class="row g-3 align-items-end">
                     <div class="col-md-3">
-                        <label class="form-label" for="server">DNS 服务器（留空=系统默认）</label>
+                        <label class="form-label" for="server">{{ t.dig_server_label }}（{{ t.dig_default_hint }}）</label>
                         <input type="text" class="form-control" id="server" name="server"
-                               value="{{ server }}" placeholder="127.0.0.1 或 8.8.8.8">
+                               value="{{ server }}" placeholder="127.0.0.1 / 8.8.8.8">
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label" for="name">域名</label>
+                        <label class="form-label" for="name">{{ t.dig_domain }}</label>
                         <input type="text" class="form-control" id="name" name="name"
                                value="{{ name }}" placeholder="example.com" required>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="rtype">记录类型</label>
+                        <label class="form-label" for="rtype">{{ t.record_type }}</label>
                         <select class="form-select" id="rtype" name="rtype">
                             {% set rt = rtype | default(value='A') %}
                             {% for t in ['A','AAAA','CNAME','MX','NS','TXT','PTR','SRV','SOA','CAA','ANY'] %}
@@ -44,7 +44,7 @@
 
         {% if result is defined and result %}
         <div class="card">
-            <div class="card-header">查询结果</div>
+            <div class="card-header">{{ t.query_result }}</div>
             <div class="card-body">
                 <pre class="status-output mb-0">{{ result }}</pre>
             </div>

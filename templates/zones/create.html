@@ -20,74 +20,74 @@
                         <input type="text" class="form-control" id="zone_name" name="zone_name"
                                value="{% if zone_name %}{{ zone_name }}{% endif %}" placeholder="example.com" required>
                         <div class="input-group input-group-sm mt-2">
-                            <span class="input-group-text">PTR 反向区域</span>
+                            <span class="input-group-text">{{ t.reverse_zone }}</span>
                             <input type="text" class="form-control" id="reverseNet" placeholder="192.168.1.0/24">
-                            <button type="button" class="btn btn-outline-secondary" onclick="genReverse()">生成</button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="genReverse()">{{ t.generate }}</button>
                         </div>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="zone_type">区域类型</label>
+                        <label class="form-label" for="zone_type">{{ t.zone_type }}</label>
                         <select class="form-select" id="zone_type" name="zone_type">
                             {% set zt = zone_type | default(value='master') %}
-                            <option value="master" {% if zt == 'master' %}selected{% endif %}>master（主区域）</option>
-                            <option value="slave" {% if zt == 'slave' %}selected{% endif %}>slave（从区域）</option>
-                            <option value="forward" {% if zt == 'forward' %}selected{% endif %}>forward（转发区域）</option>
+                            <option value="master" {% if zt == 'master' %}selected{% endif %}>master</option>
+                            <option value="slave" {% if zt == 'slave' %}selected{% endif %}>slave</option>
+                            <option value="forward" {% if zt == 'forward' %}selected{% endif %}>forward</option>
                         </select>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label" for="zone_view">所属视图（可选）</label>
+                        <label class="form-label" for="zone_view">{{ t.zone_view_label }}</label>
                         <select class="form-select" id="zone_view" name="view">
-                            <option value="">不使用视图</option>
+                            <option value="">{{ t.no_view }}</option>
                             {% for v in views %}
                             <option value="{{ v.name }}">{{ v.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label" for="default_ttl">默认 TTL（秒）</label>
+                        <label class="form-label" for="default_ttl">{{ t.default_ttl }}</label>
                         <input type="number" class="form-control" id="default_ttl" name="default_ttl" value="86400">
                     </div>
                 </div>
             </div>
 
             <div class="card mb-3" id="masterSection">
-                <div class="card-header">master 区域：SOA 初始值</div>
+                <div class="card-header">master — {{ t.soa_title }}</div>
                 <div class="card-body row g-3">
                     <div class="col-md-4">
-                        <label class="form-label" for="primary_ns">主名称服务器（primary NS）</label>
+                        <label class="form-label" for="primary_ns">{{ t.primary_ns }}</label>
                         <input type="text" class="form-control" id="primary_ns" name="primary_ns" placeholder="ns1.example.com">
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label" for="admin_email">管理员邮箱（SOA RNAME）</label>
+                        <label class="form-label" for="admin_email">{{ t.admin_email }}（SOA RNAME）</label>
                         <input type="text" class="form-control" id="admin_email" name="admin_email" placeholder="admin.example.com">
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label" for="ns_ip">主 NS 的 IP（可选，自动生成 A 记录）</label>
+                        <label class="form-label" for="ns_ip">{{ t.ns_ip }}</label>
                         <input type="text" class="form-control" id="ns_ip" name="ns_ip" placeholder="192.168.1.10">
                     </div>
                 </div>
             </div>
 
             <div class="card mb-3 d-none" id="slaveSection">
-                <div class="card-header">slave 区域</div>
+                <div class="card-header">slave</div>
                 <div class="card-body">
-                    <label class="form-label" for="masters">masters（主服务器 IP，逗号/空格分隔）</label>
+                    <label class="form-label" for="masters">{{ t.masters_label }}</label>
                     <input type="text" class="form-control" id="masters" name="masters" placeholder="192.168.1.10 192.168.1.11">
                 </div>
             </div>
 
             <div class="card mb-3 d-none" id="forwardSection">
-                <div class="card-header">forward 区域</div>
+                <div class="card-header">forward</div>
                 <div class="card-body row g-3">
                     <div class="col-md-4">
-                        <label class="form-label" for="forward">forward 模式</label>
+                        <label class="form-label" for="forward">{{ t.forward_mode }}</label>
                         <select class="form-select" id="forward" name="forward">
                             <option value="first">first</option>
                             <option value="only">only</option>
                         </select>
                     </div>
                     <div class="col-md-8">
-                        <label class="form-label" for="forwarders">forwarders（逗号/空格分隔）</label>
+                        <label class="form-label" for="forwarders">{{ t.forwarders_label }}</label>
                         <input type="text" class="form-control" id="forwarders" name="forwarders" placeholder="8.8.8.8 1.1.1.1">
                     </div>
                 </div>
@@ -117,7 +117,7 @@ toggleSections();
 function genReverse() {
     var net = document.getElementById('reverseNet').value.trim();
     var m = net.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
-    if (!m) { alert('请输入合法的 IPv4 网段，如 192.168.1.0/24'); return; }
+    if (!m) { alert('Please enter a valid IPv4 network, e.g. 192.168.1.0/24'); return; }
     var a = +m[1], b = +m[2], c = +m[3];
     var prefix = m[5] ? +m[5] : 24;
     if (prefix >= 24) {
@@ -127,7 +127,7 @@ function genReverse() {
     } else if (prefix >= 8) {
         document.getElementById('zone_name').value = a + '.in-addr.arpa';
     } else {
-        alert('前缀过短，请手动填写反向区域名');
+        alert('Prefix too short, please enter the reverse zone name manually');
     }
 }
 </script>

@@ -26,6 +26,7 @@
                                 <tr>
                                     <th>{{ t.zone_name }}</th>
                                     <th>类型</th>
+                                    <th>视图</th>
                                     <th>{{ t.actions }}</th>
                                 </tr>
                             </thead>
@@ -43,6 +44,9 @@
                                         {% else %}
                                             <span class="badge bg-secondary">legacy</span>
                                         {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if z.view %}<span class="badge bg-dark">{{ z.view }}</span>{% else %}--{% endif %}
                                     </td>
                                     <td>
                                         <div class="btn-group btn-group-sm">

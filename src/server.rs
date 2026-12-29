@@ -6,6 +6,7 @@ use actix_session::{config::PersistentSession, Session, SessionExt, SessionMiddl
 use actix_web::body::MessageBody;
 use actix_web::cookie::{time::Duration as CookieDuration, Key, SameSite};
 use actix_web::error::InternalError;
+use actix_web::web::Bytes;
 use actix_web::{
     dev::{ServiceRequest, ServiceResponse},
     get, middleware, post, web, Error as ActixError, HttpRequest, HttpResponse, Responder,
@@ -17,14 +18,17 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use tera::{Context, Tera};
+use tokio::sync::mpsc;
 use tokio::task;
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::StreamExt;
 use uuid::Uuid;
 // 导入本地模块
 use super::{
     auth,
     bind9::Bind9Manager,
     config::Config,
-    db::{self, Acl, Db, Record as DnsRecord, User, Zone},
+    db::{self, Acl, Db, Record as DnsRecord, User, View as DnsView, Zone},
     i18n::Language,
 };
 
@@ -258,6 +262,7 @@ pub fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<AppData>
                     .service(delete_zone)
                     .service(check_zone)
                     .service(view_logs)
+                    .service(logs_stream)
                     .service(service_control)
                     // 需要管理员权限的路由（在处理函数中校验）
                     .service(users_list)
@@ -457,6 +462,7 @@ async fn options_view(
     context.insert("t", &t);
     context.insert("o", &opt_map(&data.db, &keys));
     context.insert("acls", &data.db.get_acls());
+    context.insert("views", &data.db.get_views());
 
     let rendered = data.tera.render("options.html", &context).map_err(|e| {
         error!("Template error: {}", e);
@@ -487,6 +493,7 @@ struct OptionsForm {
     max_cache_size: Option<String>,
     extra_options: Option<String>,
     acl_data: Option<String>, // ACL 列表 JSON：[{name, match_list}]
+    view_data: Option<String>, // 视图列表 JSON：[{name, match_clients}]
 }
 
 // 表单提交的 ACL 输入
@@ -494,6 +501,13 @@ struct OptionsForm {
 struct AclInput {
     name: String,
     match_list: String,
+}
+
+// 表单提交的视图输入
+#[derive(Deserialize)]
+struct ViewInput {
+    name: String,
+    match_clients: String,
 }
 
 #[post("/options/save")]
@@ -585,14 +599,43 @@ async fn options_save(
                     if let Err(e) = data.db.set_acls(&acls) {
                         format!("{}: {}", t.get("error").unwrap(), e)
                     } else {
-                        apply_named_conf(&data).await
+                        String::new()
                     }
                 }
                 Err(e) => format!("{}: ACL 数据解析失败 {}", t.get("error").unwrap(), e),
             },
-            None => apply_named_conf(&data).await,
+            None => String::new(),
         }
     };
+
+    // 保存视图定义（如果提供）
+    if message.is_empty() {
+        match form.view_data.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(json) => match serde_json::from_str::<Vec<ViewInput>>(json) {
+                Ok(items) => {
+                    let views: Vec<DnsView> = items
+                        .into_iter()
+                        .map(|v| DnsView {
+                            name: v.name,
+                            match_clients: v.match_clients,
+                        })
+                        .collect();
+                    if let Err(e) = data.db.set_views(&views) {
+                        message = format!("{}: {}", t.get("error").unwrap(), e);
+                    }
+                }
+                Err(e) => {
+                    message = format!("{}: 视图数据解析失败 {}", t.get("error").unwrap(), e);
+                }
+            },
+            None => {}
+        }
+    }
+
+    // 全部保存成功后统一生成 named.conf 并尝试 reload
+    if message.is_empty() {
+        message = apply_named_conf(&data).await;
+    }
 
     // 保存后检查配置语法
     let bind9 = data.bind9_manager.read();
@@ -625,6 +668,7 @@ async fn options_save(
     context.insert("t", &t);
     context.insert("o", &opt_map(&data.db, &keys));
     context.insert("acls", &data.db.get_acls());
+    context.insert("views", &data.db.get_views());
     context.insert("message", &message);
 
     let rendered = data.tera.render("options.html", &context).map_err(|e| {
@@ -892,8 +936,11 @@ async fn view_logs(
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
+    // 日志路径与日志配置匹配：优先取 logging 表单中配置的文件
+    let log_file = configured_log_path(&data.db);
+
     let bind9 = data.bind9_manager.read();
-    let logs = match bind9.get_logs().await {
+    let logs = match bind9.get_logs(&log_file).await {
         Ok(logs) => logs,
         Err(e) => {
             error!("Failed to get logs: {}", e);
@@ -906,6 +953,7 @@ async fn view_logs(
     context.insert("title", t.get("logs_title").unwrap());
     context.insert("logs", &logs);
     context.insert("t", &t);
+    context.insert("log_file", &log_file);
 
     let rendered = data.tera.render("logs.html", &context).map_err(|e| {
         error!("Template error: {}", e);
@@ -915,6 +963,86 @@ async fn view_logs(
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
+}
+
+// 获取日志文件路径：日志配置中的 queries_file，留空则回退 /var/log/syslog
+fn configured_log_path(db: &Db) -> String {
+    let path = db
+        .get_logging_value("queries_file")
+        .unwrap_or_default();
+    if path.trim().is_empty() {
+        "/var/log/syslog".to_string()
+    } else {
+        path
+    }
+}
+
+// 日志 SSE 实时推送
+#[get("/logs/stream")]
+async fn logs_stream(data: web::Data<AppData>) -> Result<impl Responder, ActixError> {
+    let log_file = configured_log_path(&data.db);
+
+    let (tx, rx) = mpsc::channel::<Bytes>(32);
+
+    tokio::spawn(async move {
+        // 初始 offset 设为文件末尾，只推送连接之后的新内容
+        let mut offset = tokio::fs::metadata(&log_file)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+
+        let mut ping_count = 0u32;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+            let result = Bind9Manager::read_logs_since(&log_file, offset).await;
+            match result {
+                Ok((content, new_offset)) => {
+                    offset = new_offset;
+                    if !content.is_empty() {
+                        if tx.send(sse_event(&content)).await.is_err() {
+                            break; // 客户端断开
+                        }
+                        ping_count = 0;
+                    }
+                }
+                Err(_) => {}
+            }
+
+            // 每15秒发送心跳保持连接
+            ping_count += 1;
+            if ping_count >= 15 {
+                if tx
+                    .send(Bytes::from_static(b": ping\n\n"))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                ping_count = 0;
+            }
+        }
+    });
+
+    let stream = ReceiverStream::new(rx).map(|b| Ok::<_, ActixError>(b));
+    Ok(HttpResponse::Ok()
+        .content_type("text/event-stream")
+        .streaming(stream))
+}
+
+// 将文本包装为 SSE data 事件
+fn sse_event(text: &str) -> Bytes {
+    let mut s = String::new();
+    for line in text.lines() {
+        s.push_str("data: ");
+        s.push_str(line);
+        s.push('\n');
+    }
+    if s.is_empty() {
+        s.push_str("data: \n");
+    }
+    s.push('\n');
+    Bytes::from(s)
 }
 
 // ---------- 区域管理 ----------
@@ -962,6 +1090,7 @@ async fn build_zone_context(
         allow_query: String::new(),
         notify: String::new(),
         also_notify: String::new(),
+        view: String::new(),
         extra_options: String::new(),
         file_extras: parsed.extras.join("\n"),
     };
@@ -987,6 +1116,7 @@ async fn render_zone_error(
     context.insert("records", &records);
     context.insert("t", t);
     context.insert("error", &format!("{}: {}", t.get("error").unwrap(), error));
+    context.insert("views", &data.db.get_views());
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);
@@ -1016,6 +1146,7 @@ async fn zone_list(
             serde_json::json!({
                 "name": z.name,
                 "zone_type": z.zone_type,
+                "view": z.view,
             })
         })
         .collect();
@@ -1064,6 +1195,7 @@ async fn create_zone_form(
     context.insert("title", t.get("create_zone").unwrap());
     context.insert("action", "/zones/create");
     context.insert("t", &t);
+    context.insert("views", &data.db.get_views());
 
     let rendered = data.tera.render("zones/create.html", &context).map_err(|e| {
         error!("Template error: {}", e);
@@ -1087,6 +1219,7 @@ struct CreateZoneForm {
     masters: Option<String>,
     forward: Option<String>,
     forwarders: Option<String>,
+    view: Option<String>,
 }
 
 #[post("/zones/create")]
@@ -1149,6 +1282,7 @@ async fn create_zone(
         allow_query: String::new(),
         notify: String::new(),
         also_notify: String::new(),
+        view: form.view.clone().unwrap_or_default(),
         extra_options: String::new(),
         file_extras: String::new(),
     };
@@ -1228,6 +1362,7 @@ async fn create_zone(
     context.insert("title", t.get("create_zone").unwrap());
     context.insert("action", "/zones/create");
     context.insert("t", &t);
+    context.insert("views", &data.db.get_views());
     context.insert("message", &message);
 
     let rendered = data.tera.render("zones/create.html", &context).map_err(|e| {
@@ -1352,6 +1487,7 @@ async fn check_zone(
     context.insert("zone", &zone);
     context.insert("records", &records);
     context.insert("t", &t);
+    context.insert("views", &data.db.get_views());
 
     match result {
         Ok(msg) => {
@@ -1394,6 +1530,7 @@ async fn zone_view(
     context.insert("zone", &zone);
     context.insert("records", &records);
     context.insert("t", &t);
+    context.insert("views", &data.db.get_views());
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);
@@ -1426,6 +1563,7 @@ struct ZoneSaveForm {
     allow_query: Option<String>,
     notify: Option<String>,
     also_notify: Option<String>,
+    view: Option<String>,
     extra_options: Option<String>,
     file_extras: Option<String>,
     record_data: Option<String>, // 记录列表 JSON：[{name, ttl, rtype, value}]
@@ -1480,6 +1618,7 @@ async fn zone_save(
     zone.allow_query = form.allow_query.clone().unwrap_or_default();
     zone.notify = form.notify.clone().unwrap_or_default();
     zone.also_notify = form.also_notify.clone().unwrap_or_default();
+    zone.view = form.view.clone().unwrap_or_default();
     zone.extra_options = form.extra_options.clone().unwrap_or_default();
     zone.file_extras = form.file_extras.clone().unwrap_or_default();
 
@@ -1572,6 +1711,7 @@ async fn zone_save(
     let (zone, records) = build_zone_context(&data, &zone_name).await;
     context.insert("zone", &zone);
     context.insert("records", &records);
+    context.insert("views", &data.db.get_views());
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);

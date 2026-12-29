@@ -32,6 +32,16 @@
                         </select>
                     </div>
                     <div class="col-md-3">
+                        <label class="form-label" for="zone_view">所属视图</label>
+                        <select class="form-select" id="zone_view" name="view">
+                            {% set zv = zone.view %}
+                            <option value="" {% if zv == '' %}selected{% endif %}>不使用视图</option>
+                            {% for v in views %}
+                            <option value="{{ v.name }}" {% if zv == v.name %}selected{% endif %}>{{ v.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
                         <label class="form-label" for="default_ttl">默认 TTL（秒）</label>
                         <input type="number" class="form-control" id="default_ttl" name="default_ttl" value="{{ zone.default_ttl }}">
                     </div>

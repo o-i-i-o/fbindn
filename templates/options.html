@@ -11,6 +11,37 @@
 
         <form action="/options/save" method="post" id="optionsForm">
             <input type="hidden" name="acl_data" id="aclData" value="">
+            <input type="hidden" name="view_data" id="viewData" value="">
+
+            <div class="card mb-3">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>视图（view，定义后所有区域将按视图分组，可按客户端来源区分解析）</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="addViewRow()">+ 添加视图</button>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle" id="viewTable">
+                            <thead>
+                                <tr>
+                                    <th style="width:25%">视图名称</th>
+                                    <th>match-clients（IP/网段/any/localhost，空格分隔，留空=any）</th>
+                                    <th style="width:5%"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="viewBody">
+                                {% for v in views %}
+                                <tr>
+                                    <td><input type="text" class="form-control form-control-sm" name="view_name" value="{{ v.name }}"></td>
+                                    <td><input type="text" class="form-control form-control-sm" name="view_match" value="{{ v.match_clients }}"></td>
+                                    <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('tr').remove()">×</button></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        <div class="form-text">使用视图时，未指定视图的区域将归入 "default" 视图（match-clients any）。</div>
+                    </div>
+                </div>
+            </div>
 
             <div class="card mb-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
@@ -171,7 +202,7 @@
 
 {% block scripts %}
 <script>
-// 提交前将 ACL 行序列化为 JSON
+// 提交前将 ACL / 视图行序列化为 JSON
 document.getElementById('optionsForm').addEventListener('submit', function() {
     var acls = [];
     document.querySelectorAll('#aclBody tr').forEach(function(tr) {
@@ -182,6 +213,16 @@ document.getElementById('optionsForm').addEventListener('submit', function() {
         acls.push({ name: name, match_list: inputs[1].value });
     });
     document.getElementById('aclData').value = JSON.stringify(acls);
+
+    var views = [];
+    document.querySelectorAll('#viewBody tr').forEach(function(tr) {
+        var inputs = tr.querySelectorAll('input');
+        if (!inputs[0]) return;
+        var name = inputs[0].value.trim();
+        if (!name) return;
+        views.push({ name: name, match_clients: inputs[1].value });
+    });
+    document.getElementById('viewData').value = JSON.stringify(views);
 });
 
 function addAclRow() {
@@ -190,6 +231,16 @@ function addAclRow() {
     tr.innerHTML =
         '<td><input type="text" class="form-control form-control-sm" name="acl_name" placeholder="trusted-nets"></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="acl_match" placeholder="10.0.0.0/8 localhost"></td>' +
+        '<td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest(\'tr\').remove()">×</button></td>';
+    tbody.appendChild(tr);
+}
+
+function addViewRow() {
+    var tbody = document.getElementById('viewBody');
+    var tr = document.createElement('tr');
+    tr.innerHTML =
+        '<td><input type="text" class="form-control form-control-sm" name="view_name" placeholder="internal"></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="view_match" placeholder="10.0.0.0/8 localhost"></td>' +
         '<td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest(\'tr\').remove()">×</button></td>';
     tbody.appendChild(tr);
 }

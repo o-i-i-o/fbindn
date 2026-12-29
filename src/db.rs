@@ -46,6 +46,8 @@ pub struct Zone {
     pub allow_query: String,
     pub notify: String,     // 空|yes|no|explicit
     pub also_notify: String, // 空格分隔
+    // 视图
+    pub view: String, // 空 = 不属于任何视图
     // 附加内容
     pub extra_options: String, // named.conf 中 zone 块内的附加指令（每行一条）
     pub file_extras: String,   // zone 文件末尾附加的原始记录行
@@ -74,6 +76,13 @@ pub struct ParsedZone {
     pub has_soa: bool,
     pub records: Vec<Record>,
     pub extras: Vec<String>,
+}
+
+// 视图（BIND9 view）
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    pub name: String,
+    pub match_clients: String, // 空格分隔的匹配条件
 }
 
 // SQLite 存储
@@ -133,6 +142,11 @@ impl Db {
                 value TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS views (
+                name TEXT PRIMARY KEY,
+                match_clients TEXT NOT NULL DEFAULT ''
+            );
+
             CREATE TABLE IF NOT EXISTS zones (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
@@ -167,6 +181,19 @@ impl Db {
             );
             "#,
         )?;
+
+        // 兼容旧库：zones 表补充 view 列
+        let has_view: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('zones') WHERE name = 'view'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if has_view == 0 {
+            conn.execute_batch("ALTER TABLE zones ADD COLUMN view TEXT NOT NULL DEFAULT '';")?;
+        }
+
         Ok(())
     }
 
@@ -450,12 +477,13 @@ impl Db {
             allow_query: r.get(16)?,
             notify: r.get(17)?,
             also_notify: r.get(18)?,
-            extra_options: r.get(19)?,
-            file_extras: r.get(20)?,
+            view: r.get(19)?,
+            extra_options: r.get(20)?,
+            file_extras: r.get(21)?,
         })
     }
 
-    const ZONE_COLS: &str = "id, name, zone_type, default_ttl, primary_ns, admin_email, serial, refresh, retry, expire, minimum, masters, forward, forwarders, allow_transfer, allow_update, allow_query, notify, also_notify, extra_options, file_extras";
+    const ZONE_COLS: &str = "id, name, zone_type, default_ttl, primary_ns, admin_email, serial, refresh, retry, expire, minimum, masters, forward, forwarders, allow_transfer, allow_update, allow_query, notify, also_notify, view, extra_options, file_extras";
 
     pub fn get_zones(&self) -> Vec<Zone> {
         let conn = self.conn.lock();
@@ -492,13 +520,13 @@ impl Db {
                 "UPDATE zones SET zone_type=?1, default_ttl=?2, primary_ns=?3, admin_email=?4,
                  serial=?5, refresh=?6, retry=?7, expire=?8, minimum=?9, masters=?10, forward=?11,
                  forwarders=?12, allow_transfer=?13, allow_update=?14, allow_query=?15, notify=?16,
-                 also_notify=?17, extra_options=?18, file_extras=?19 WHERE id=?20",
+                 also_notify=?17, view=?18, extra_options=?19, file_extras=?20 WHERE id=?21",
                 params![
                     z.zone_type, z.default_ttl as i64, z.primary_ns, z.admin_email,
                     z.serial as i64, z.refresh as i64, z.retry as i64, z.expire as i64,
                     z.minimum as i64, z.masters, z.forward, z.forwarders, z.allow_transfer,
-                    z.allow_update, z.allow_query, z.notify, z.also_notify, z.extra_options,
-                    z.file_extras, id
+                    z.allow_update, z.allow_query, z.notify, z.also_notify, z.view,
+                    z.extra_options, z.file_extras, id
                 ],
             )
             .map_err(|e| format!("Failed to update zone: {}", e))?;
@@ -507,14 +535,14 @@ impl Db {
             tx.execute(
                 "INSERT INTO zones (name, zone_type, default_ttl, primary_ns, admin_email, serial,
                  refresh, retry, expire, minimum, masters, forward, forwarders, allow_transfer,
-                 allow_update, allow_query, notify, also_notify, extra_options, file_extras)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+                 allow_update, allow_query, notify, also_notify, view, extra_options, file_extras)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
                 params![
                     z.name, z.zone_type, z.default_ttl as i64, z.primary_ns, z.admin_email,
                     z.serial as i64, z.refresh as i64, z.retry as i64, z.expire as i64,
                     z.minimum as i64, z.masters, z.forward, z.forwarders, z.allow_transfer,
-                    z.allow_update, z.allow_query, z.notify, z.also_notify, z.extra_options,
-                    z.file_extras
+                    z.allow_update, z.allow_query, z.notify, z.also_notify, z.view,
+                    z.extra_options, z.file_extras
                 ],
             )
             .map_err(|e| format!("Failed to create zone: {}", e))?;
@@ -585,6 +613,47 @@ impl Db {
         }
         tx.commit()
             .map_err(|e| format!("Failed to commit records: {}", e))?;
+        Ok(())
+    }
+
+    // ---------- views ----------
+
+    pub fn get_views(&self) -> Vec<View> {
+        let conn = self.conn.lock();
+        let mut stmt = match conn.prepare("SELECT name, match_clients FROM views ORDER BY rowid") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |r| {
+            Ok(View {
+                name: r.get(0)?,
+                match_clients: r.get(1)?,
+            })
+        })
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
+    }
+
+    // 整体替换视图定义
+    pub fn set_views(&self, views: &[View]) -> Result<(), String> {
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin transaction: {}", e))?;
+        tx.execute("DELETE FROM views", [])
+            .map_err(|e| format!("Failed to clear views: {}", e))?;
+        for v in views {
+            if v.name.trim().is_empty() {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO views (name, match_clients) VALUES (?1, ?2)",
+                params![v.name.trim(), v.match_clients.trim()],
+            )
+            .map_err(|e| format!("Failed to save view: {}", e))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("Failed to commit views: {}", e))?;
         Ok(())
     }
 
@@ -729,75 +798,41 @@ impl Db {
             out.push_str("};\n\n");
         }
 
-        // zone 块
-        for zone in self.get_zones() {
-            out.push_str(&format!("zone \"{}\" {{\n", zone.name));
-            match zone.zone_type.as_str() {
-                "slave" => {
-                    out.push_str("    type slave;\n");
-                    if !zone.masters.trim().is_empty() {
-                        out.push_str(&format!(
-                            "    masters {{ {} }};\n",
-                            acl_expr(&zone.masters)
-                        ));
-                    }
+        // zone 块：定义了视图时按视图分组（BIND9 要求使用视图时所有区域必须在视图内）
+        let zones = self.get_zones();
+        let views = self.get_views();
+
+        if views.is_empty() {
+            for zone in &zones {
+                emit_zone_block(&mut out, zone, zones_path);
+            }
+        } else {
+            let default_zones: Vec<&Zone> = zones
+                .iter()
+                .filter(|z| !views.iter().any(|v| v.name == z.view))
+                .collect();
+
+            for view in &views {
+                out.push_str(&format!("view \"{}\" {{\n", view.name));
+                if !view.match_clients.trim().is_empty() {
                     out.push_str(&format!(
-                        "    file \"{}\";\n",
-                        zone_file_path(zones_path, &zone.name)
+                        "    match-clients {{ {} }};\n",
+                        acl_expr(&view.match_clients)
                     ));
                 }
-                "forward" => {
-                    out.push_str("    type forward;\n");
-                    match zone.forward.as_str() {
-                        "only" => out.push_str("    forward only;\n"),
-                        _ => out.push_str("    forward first;\n"),
-                    }
-                    if !zone.forwarders.trim().is_empty() {
-                        out.push_str(&format!(
-                            "    forwarders {{ {} }};\n",
-                            acl_expr(&zone.forwarders)
-                        ));
-                    }
+                for zone in zones.iter().filter(|z| z.view == view.name) {
+                    emit_zone_block(&mut out, zone, zones_path);
                 }
-                _ => {
-                    out.push_str("    type master;\n");
-                    out.push_str(&format!(
-                        "    file \"{}\";\n",
-                        zone_file_path(zones_path, &zone.name)
-                    ));
-                }
+                out.push_str("};\n\n");
             }
 
-            for (value, directive) in [
-                (&zone.allow_transfer, "allow-transfer"),
-                (&zone.allow_update, "allow-update"),
-                (&zone.allow_query, "allow-query"),
-            ] {
-                if !value.trim().is_empty() {
-                    out.push_str(&format!("    {} {{ {} }};\n", directive, acl_expr(value)));
+            if !default_zones.is_empty() {
+                out.push_str("view \"default\" {\n    match-clients { any; };\n");
+                for zone in default_zones {
+                    emit_zone_block(&mut out, zone, zones_path);
                 }
+                out.push_str("};\n\n");
             }
-
-            match zone.notify.as_str() {
-                "yes" => out.push_str("    notify yes;\n"),
-                "no" => out.push_str("    notify no;\n"),
-                "explicit" => out.push_str("    notify explicit;\n"),
-                _ => {}
-            }
-            if !zone.also_notify.trim().is_empty() {
-                out.push_str(&format!(
-                    "    also-notify {{ {} }};\n",
-                    acl_expr(&zone.also_notify)
-                ));
-            }
-
-            for line in zone.extra_options.lines() {
-                let line = line.trim();
-                if !line.is_empty() {
-                    out.push_str(&format!("    {}\n", line));
-                }
-            }
-            out.push_str("};\n\n");
         }
 
         out
@@ -889,6 +924,74 @@ fn zone_file_path(zones_path: &str, zone_name: &str) -> String {
         .join(format!("{}.db", zone_name))
         .to_string_lossy()
         .to_string()
+}
+
+// 生成单个 zone 块
+fn emit_zone_block(out: &mut String, zone: &Zone, zones_path: &str) {
+    out.push_str(&format!("zone \"{}\" {{\n", zone.name));
+    match zone.zone_type.as_str() {
+        "slave" => {
+            out.push_str("    type slave;\n");
+            if !zone.masters.trim().is_empty() {
+                out.push_str(&format!("    masters {{ {} }};\n", acl_expr(&zone.masters)));
+            }
+            out.push_str(&format!(
+                "    file \"{}\";\n",
+                zone_file_path(zones_path, &zone.name)
+            ));
+        }
+        "forward" => {
+            out.push_str("    type forward;\n");
+            match zone.forward.as_str() {
+                "only" => out.push_str("    forward only;\n"),
+                _ => out.push_str("    forward first;\n"),
+            }
+            if !zone.forwarders.trim().is_empty() {
+                out.push_str(&format!(
+                    "    forwarders {{ {} }};\n",
+                    acl_expr(&zone.forwarders)
+                ));
+            }
+        }
+        _ => {
+            out.push_str("    type master;\n");
+            out.push_str(&format!(
+                "    file \"{}\";\n",
+                zone_file_path(zones_path, &zone.name)
+            ));
+        }
+    }
+
+    for (value, directive) in [
+        (&zone.allow_transfer, "allow-transfer"),
+        (&zone.allow_update, "allow-update"),
+        (&zone.allow_query, "allow-query"),
+    ] {
+        if !value.trim().is_empty() {
+            out.push_str(&format!("    {} {{ {} }};\n", directive, acl_expr(value)));
+        }
+    }
+
+    match zone.notify.as_str() {
+        "yes" => out.push_str("    notify yes;\n"),
+        "no" => out.push_str("    notify no;\n"),
+        "explicit" => out.push_str("    notify explicit;\n"),
+        _ => {}
+    }
+    if !zone.also_notify.trim().is_empty() {
+        out.push_str(&format!(
+            "    also-notify {{ {} }};\n",
+            acl_expr(&zone.also_notify)
+        ));
+    }
+
+    for line in zone.extra_options.lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            out.push_str(&format!("    {}\n", line));
+        }
+    }
+    out.push_str("};\n\n");
 }
 
 // ---------- zone 文件解析（导入已有文件） ----------

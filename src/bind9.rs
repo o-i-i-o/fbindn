@@ -247,12 +247,38 @@ impl Bind9Manager {
         }
     }
 
-    // 异步获取BIND9日志（最后100行）
-    pub async fn get_logs(&self) -> Result<String> {
+    // 异步获取BIND9日志（最后100行），路径与日志配置匹配
+    pub async fn get_logs(&self, log_path: &str) -> Result<String> {
+        let path = if log_path.trim().is_empty() {
+            "/var/log/syslog"
+        } else {
+            log_path.trim()
+        };
+
+        // 配置的日志文件不存在时，回退到系统日志
+        if !Path::new(path).exists() && path != "/var/log/syslog" {
+            let fallback = Command::new("tail")
+                .arg("-n")
+                .arg("100")
+                .arg("/var/log/syslog")
+                .output()
+                .await;
+            if let Ok(output) = fallback {
+                if output.status.success() {
+                    let logs = String::from_utf8_lossy(&output.stdout);
+                    return Ok(format!(
+                        "（日志文件 {} 不存在，以下为 /var/log/syslog）\n{}",
+                        path, logs
+                    ));
+                }
+            }
+            return Err(anyhow!("Log file not found: {}", path));
+        }
+
         let output = Command::new("tail")
             .arg("-n")
             .arg("100")
-            .arg("/var/log/syslog")
+            .arg(path)
             .output()
             .await?;
 
@@ -260,18 +286,51 @@ impl Bind9Manager {
             let logs = String::from_utf8(output.stdout)
                 .map_err(|e| anyhow!("Failed to parse logs: {}", e))?;
 
-            // 过滤出BIND9相关日志
-            let bind9_logs: String = logs
-                .lines()
-                .filter(|line| line.contains("named") || line.contains("bind9"))
-                .map(|line| format!("{}\n", line))
-                .collect();
-
-            Ok(bind9_logs)
+            // 系统日志按关键字过滤，专用日志文件直接返回全部内容
+            if path == "/var/log/syslog" {
+                let bind9_logs: String = logs
+                    .lines()
+                    .filter(|line| line.contains("named") || line.contains("bind9"))
+                    .map(|line| format!("{}\n", line))
+                    .collect();
+                Ok(bind9_logs)
+            } else {
+                Ok(logs)
+            }
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             Err(anyhow!("Failed to read logs: {}", stderr))
         }
+    }
+
+    // 读取日志文件自 offset 起的新增内容，用于 SSE 推送；返回 (新增内容, 新 offset)
+    pub async fn read_logs_since(log_path: &str, offset: u64) -> Result<(String, u64)> {
+        let path = if log_path.trim().is_empty() {
+            "/var/log/syslog"
+        } else {
+            log_path.trim()
+        };
+
+        let file = Path::new(path);
+        if !file.exists() {
+            return Ok((String::new(), 0));
+        }
+
+        let meta = tokio::fs::metadata(file).await?;
+        let len = meta.len();
+        // 文件被轮转/截断时从头读取
+        let start = if len < offset { 0 } else { offset };
+
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let mut f = tokio::fs::File::open(file).await?;
+        f.seek(std::io::SeekFrom::Start(start)).await?;
+        let mut buf = Vec::new();
+        let to_read = (len - start) as usize;
+        buf.resize(to_read, 0);
+        f.read_exact(&mut buf).await?;
+
+        let content = String::from_utf8_lossy(&buf).to_string();
+        Ok((content, len))
     }
 
     // 异步获取BIND9服务状态

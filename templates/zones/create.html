@@ -19,6 +19,11 @@
                         <label class="form-label" for="zone_name">{{ t.zone_name }}</label>
                         <input type="text" class="form-control" id="zone_name" name="zone_name"
                                value="{% if zone_name %}{{ zone_name }}{% endif %}" placeholder="example.com" required>
+                        <div class="input-group input-group-sm mt-2">
+                            <span class="input-group-text">PTR 反向区域</span>
+                            <input type="text" class="form-control" id="reverseNet" placeholder="192.168.1.0/24">
+                            <button type="button" class="btn btn-outline-secondary" onclick="genReverse()">生成</button>
+                        </div>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" for="zone_type">区域类型</label>
@@ -27,6 +32,15 @@
                             <option value="master" {% if zt == 'master' %}selected{% endif %}>master（主区域）</option>
                             <option value="slave" {% if zt == 'slave' %}selected{% endif %}>slave（从区域）</option>
                             <option value="forward" {% if zt == 'forward' %}selected{% endif %}>forward（转发区域）</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="zone_view">所属视图（可选）</label>
+                        <select class="form-select" id="zone_view" name="view">
+                            <option value="">不使用视图</option>
+                            {% for v in views %}
+                            <option value="{{ v.name }}">{{ v.name }}</option>
+                            {% endfor %}
                         </select>
                     </div>
                     <div class="col-md-4">
@@ -98,5 +112,23 @@ function toggleSections() {
 }
 document.getElementById('zone_type').addEventListener('change', toggleSections);
 toggleSections();
+
+// 由网段生成 PTR 反向区域名（192.168.1.0/24 -> 1.168.192.in-addr.arpa）
+function genReverse() {
+    var net = document.getElementById('reverseNet').value.trim();
+    var m = net.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+    if (!m) { alert('请输入合法的 IPv4 网段，如 192.168.1.0/24'); return; }
+    var a = +m[1], b = +m[2], c = +m[3];
+    var prefix = m[5] ? +m[5] : 24;
+    if (prefix >= 24) {
+        document.getElementById('zone_name').value = c + '.' + b + '.' + a + '.in-addr.arpa';
+    } else if (prefix >= 16) {
+        document.getElementById('zone_name').value = b + '.' + a + '.in-addr.arpa';
+    } else if (prefix >= 8) {
+        document.getElementById('zone_name').value = a + '.in-addr.arpa';
+    } else {
+        alert('前缀过短，请手动填写反向区域名');
+    }
+}
 </script>
 {% endblock %}

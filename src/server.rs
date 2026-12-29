@@ -1,25 +1,23 @@
-use actix_web::{middleware, 
-    get, post, web, HttpResponse, Responder, Error as ActixError, HttpRequest,
-};
-use actix_session::{
-    Session, SessionMiddleware, storage::CookieSessionStore
-};
-use actix_session::storage::RedisSessionStore;  // 使用actix-redis替代actix-web-redis
-use actix_web::cookie::{Key, SameSite};
 use actix_files::Files;
+use actix_session::storage::RedisSessionStore; // 使用actix-redis替代actix-web-redis
+use actix_session::{storage::CookieSessionStore, Session, SessionMiddleware};
+use actix_web::cookie::{Key, SameSite};
+use actix_web::{
+    get, middleware, post, web, Error as ActixError, HttpRequest, HttpResponse, Responder,
+};
+use log::{error, info};
+use parking_lot::RwLock;
 use serde::Deserialize;
 use std::sync::Arc;
-use tera::{Tera, Context};
-use log::{error, info};
 use std::time::Duration;
-use parking_lot::RwLock;
+use tera::{Context, Tera};
 
 // 导入本地模块
 use super::{
-    bind9::Bind9Manager, 
-    auth::{self, UserStore, User}, 
+    auth::{self, User, UserStore},
+    bind9::Bind9Manager,
     config::Config,
-    i18n::{Language, self}
+    i18n::{self, Language},
 };
 
 // 应用数据结构
@@ -56,17 +54,14 @@ pub async fn create_app_data(config: Config) -> web::Data<AppData> {
             }
         }
     };
-    
+
     // 创建BIND9管理器
     let bind9_manager = Arc::new(RwLock::new(Bind9Manager::new(config.clone())));
-    
+
     // 初始化用户存储并添加默认管理员
     let user_store = UserStore::new();
-    user_store.init_default(
-        &config.auth.username,
-        &config.auth.password_hash
-    );
-    
+    user_store.init_default(&config.auth.username, &config.auth.password_hash);
+
     web::Data::new(AppData {
         config: config.clone(),
         tera,
@@ -76,27 +71,27 @@ pub async fn create_app_data(config: Config) -> web::Data<AppData> {
 }
 
 // 获取当前登录用户
-async fn get_current_user(data: &web::Data<AppData>, session: &Session) -> Result<User, ActixError> {
-    let username = session.get::<String>("username")?
-        .ok_or_else(|| ActixError::from(actix_web::error::ErrorUnauthorized("Not authenticated")))?;
-        
-    data.user_store.get_by_username(&username)
+async fn get_current_user(
+    data: &web::Data<AppData>,
+    session: &Session,
+) -> Result<User, ActixError> {
+    let username = session.get::<String>("username")?.ok_or_else(|| {
+        ActixError::from(actix_web::error::ErrorUnauthorized("Not authenticated"))
+    })?;
+
+    data.user_store
+        .get_by_username(&username)
         .ok_or_else(|| ActixError::from(actix_web::error::ErrorUnauthorized("User not found")))
 }
 
 // 认证中间件
-pub async fn auth_middleware(
-    session: Session,
-    req: HttpRequest,
-) -> Result<(), ActixError> {
+pub async fn auth_middleware(session: Session, req: HttpRequest) -> Result<(), ActixError> {
     if !auth::is_authenticated(&session) {
         // 记录尝试访问的URL，登录后重定向回来
         let return_url = req.uri().to_string();
         session.insert("return_url", return_url)?;
-        
-        return Err(ActixError::from(
-            actix_web::error::ErrorRedirect("/login")
-        ));
+
+        return Err(ActixError::from(actix_web::error::ErrorRedirect("/login")));
     }
     Ok(())
 }
@@ -108,9 +103,9 @@ pub async fn admin_middleware(
 ) -> Result<(), ActixError> {
     let user = get_current_user(&data, &session).await?;
     if !user.is_admin {
-        return Err(ActixError::from(
-            actix_web::error::ErrorForbidden("Admin privileges required")
-        ));
+        return Err(ActixError::from(actix_web::error::ErrorForbidden(
+            "Admin privileges required",
+        )));
     }
     Ok(())
 }
@@ -122,9 +117,10 @@ pub async fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<Ap
         // 生产环境：使用Redis存储会话
         info!("Using Redis session store: {}", app_data.config.redis.url);
         SessionMiddleware::builder(
-            RedisSessionStore::new(&app_data.config.redis.url).await
+            RedisSessionStore::new(&app_data.config.redis.url)
+                .await
                 .expect("Failed to connect to Redis"),
-            Key::from(&app_data.config.get_session_secret().into_bytes())
+            Key::from(&app_data.config.get_session_secret().into_bytes()),
         )
         .cookie_secure(cfg!(not(debug_assertions))) // 生产环境启用HTTPS
         .cookie_http_only(true)
@@ -136,15 +132,15 @@ pub async fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<Ap
         info!("Using cookie session store (for development only)");
         SessionMiddleware::builder(
             CookieSessionStore::default(),
-            Key::from(&app_data.config.get_session_secret().into_bytes())
+            Key::from(&app_data.config.get_session_secret().into_bytes()),
         )
-        .cookie_secure(false)  // 开发环境使用false
+        .cookie_secure(false) // 开发环境使用false
         .cookie_http_only(true)
         .cookie_same_site(SameSite::Lax)
         .session_ttl(Some(Duration::hours(app_data.config.get_session_ttl())))
         .build()
     };
-    
+
     cfg.service(
         web::scope("")
             .wrap(session_middleware)
@@ -174,69 +170,79 @@ pub async fn config_routes(cfg: &mut web::ServiceConfig, app_data: &web::Data<Ap
                     .service(
                         web::scope("")
                             .wrap(middleware::from_fn_with_state(
-                                app_data.clone(), 
-                                admin_middleware
+                                app_data.clone(),
+                                admin_middleware,
                             ))
                             .service(users_list)
                             .service(user_create_form)
                             .service(user_create)
                             .service(user_edit_form)
                             .service(user_update)
-                            .service(user_delete)
-                    )
+                            .service(user_delete),
+                    ),
             )
-            .service(Files::new("/static", "static").show_files_listing())
+            .service(Files::new("/static", "static").show_files_listing()),
     );
 }
 
 // 首页
 #[get("/")]
-async fn index(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn index(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     // 复用上下文对象
     let mut context = Context::new();
     context.insert("title", t.get("home_title").unwrap());
     context.insert("t", &t);
-    
+
     // 读取服务状态
     let bind9 = data.bind9_manager.read();
     let bind9_status = bind9.get_status().await.unwrap_or_default();
     context.insert("status", &bind9_status);
-    drop(bind9);  // 提前释放读锁
-    
-    let rendered = data.tera.render("index.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+    drop(bind9); // 提前释放读锁
+
+    let rendered = data.tera.render("index.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
 // 登录页面
 #[get("/login")]
-async fn login(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn login(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     if auth::is_authenticated(&session) {
         return Ok(HttpResponse::Found()
             .append_header(("Location", "/"))
             .finish());
     }
-    
+
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("login").unwrap());
     context.insert("t", &t);
-    
-    let rendered = data.tera.render("login.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("login.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
@@ -252,22 +258,23 @@ async fn authenticate(
     data: web::Data<AppData>,
     session: Session,
     form: web::Form<LoginForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     // 异步验证凭据
     if auth::verify_credentials(&data.user_store, &form.username, &form.password).await {
         auth::set_authenticated(&session, &form.username)?;
-        
+
         // 检查是否有需要返回的URL
-        let return_url = session.get::<String>("return_url")?
+        let return_url = session
+            .get::<String>("return_url")?
             .unwrap_or_else(|| "/".to_string());
-            
+
         // 清除return_url
         let _ = session.remove("return_url");
-        
+
         Ok(HttpResponse::Found()
             .append_header(("Location", return_url))
             .finish())
@@ -276,13 +283,14 @@ async fn authenticate(
         context.insert("title", t.get("login").unwrap());
         context.insert("error", t.get("invalid_credentials").unwrap());
         context.insert("t", &t);
-        
-        let rendered = data.tera.render("login.html", &context)
-            .map_err(|e| {
-                error!("Template error: {}", e);
-                ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-            })?;
-        
+
+        let rendered = data.tera.render("login.html", &context).map_err(|e| {
+            error!("Template error: {}", e);
+            ActixError::from(actix_web::error::ErrorInternalServerError(
+                "Template rendering error",
+            ))
+        })?;
+
         Ok(HttpResponse::Ok().body(rendered))
     }
 }
@@ -303,7 +311,7 @@ async fn status(data: web::Data<AppData>, session: Session) -> Result<impl Respo
     if !auth::is_authenticated(&session) {
         return Ok(HttpResponse::Unauthorized().body("Not authenticated"));
     }
-    
+
     let bind9 = data.bind9_manager.read();
     let bind9_status = bind9.get_status().await.unwrap_or_default();
     Ok(HttpResponse::Ok().body(bind9_status))
@@ -311,10 +319,14 @@ async fn status(data: web::Data<AppData>, session: Session) -> Result<impl Respo
 
 // 查看配置文件
 #[get("/config")]
-async fn config_view(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn config_view(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let bind9 = data.bind9_manager.read();
     match bind9.read_config().await {
         Ok(content) => {
@@ -323,29 +335,31 @@ async fn config_view(data: web::Data<AppData>, session: Session, req: HttpReques
             context.insert("content", &content);
             context.insert("t", &t);
             context.insert("config_hint", t.get("config_hint").unwrap());
-            
-            let rendered = data.tera.render("config.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("config.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
         Err(e) => {
             error!("Failed to read config: {}", e);
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("config_title").unwrap());
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("config.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("config.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -362,11 +376,11 @@ async fn config_save(
     data: web::Data<AppData>,
     session: Session,
     form: web::Form<ConfigForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut bind9 = data.bind9_manager.write();
     match bind9.write_config(&form.content).await {
         Ok(_) => {
@@ -376,40 +390,42 @@ async fn config_save(
                 Ok(msg) => msg,
                 Err(e) => format!("Saved but configuration error: {}", e),
             };
-            
+
             // 重新加载服务
             let _ = bind9.reload().await;
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("config_title").unwrap());
             context.insert("content", &form.content);
             context.insert("message", &message);
             context.insert("t", &t);
             context.insert("config_hint", t.get("config_hint").unwrap());
-            
-            let rendered = data.tera.render("config.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("config.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
         Err(e) => {
             error!("Failed to save config: {}", e);
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("config_title").unwrap());
             context.insert("content", &form.content);
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("config.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("config.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -417,20 +433,24 @@ async fn config_save(
 
 // 检查配置
 #[get("/config/check")]
-async fn check_config(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn check_config(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let bind9 = data.bind9_manager.read();
     let result = bind9.check_config().await;
     let content = bind9.read_config().await.unwrap_or_default();
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("config_title").unwrap());
     context.insert("content", &content);
     context.insert("t", &t);
     context.insert("config_hint", t.get("config_hint").unwrap());
-    
+
     match result {
         Ok(msg) => {
             context.insert("message", &msg);
@@ -439,22 +459,27 @@ async fn check_config(data: web::Data<AppData>, session: Session, req: HttpReque
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
         }
     }
-    
-    let rendered = data.tera.render("config.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("config.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
 // 查看日志
 #[get("/logs")]
-async fn view_logs(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn view_logs(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let bind9 = data.bind9_manager.read();
     let logs = match bind9.get_logs().await {
         Ok(logs) => logs,
@@ -463,27 +488,32 @@ async fn view_logs(data: web::Data<AppData>, session: Session, req: HttpRequest)
             format!("{}: {}", t.get("error").unwrap(), e)
         }
     };
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("logs_title").unwrap());
     context.insert("logs", &logs);
     context.insert("t", &t);
-    
-    let rendered = data.tera.render("logs.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("logs.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
 // 区域列表
 #[get("/zones")]
-async fn zone_list(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn zone_list(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let bind9 = data.bind9_manager.read();
     match bind9.list_zones().await {
         Ok(zones) => {
@@ -491,29 +521,34 @@ async fn zone_list(data: web::Data<AppData>, session: Session, req: HttpRequest)
             context.insert("title", t.get("zones_title").unwrap());
             context.insert("zones", &zones);
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/list.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/list.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
         Err(e) => {
             error!("Failed to list zones: {}", e);
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("zones_title").unwrap());
-            context.insert("error", &format!("{}: {}", t.get("zone_dir_not_exists").unwrap(), e));
+            context.insert(
+                "error",
+                &format!("{}: {}", t.get("zone_dir_not_exists").unwrap(), e),
+            );
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/list.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/list.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -521,21 +556,26 @@ async fn zone_list(data: web::Data<AppData>, session: Session, req: HttpRequest)
 
 // 创建区域表单
 #[get("/zones/create")]
-async fn create_zone_form(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn create_zone_form(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("create_zone").unwrap());
     context.insert("action", "/zones/create");
     context.insert("t", &t);
-    
-    let rendered = data.tera.render("zones/form.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("zones/form.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
@@ -551,24 +591,24 @@ async fn create_zone(
     data: web::Data<AppData>,
     session: Session,
     form: web::Form<CreateZoneForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut bind9 = data.bind9_manager.write();
     match bind9.create_zone(&form.zone_name, &form.content).await {
         Ok(_) => {
             // 创建成功后重新加载BIND9
             let _ = bind9.reload().await;
-            
+
             Ok(HttpResponse::Found()
                 .append_header(("Location", "/zones"))
                 .finish())
         }
         Err(e) => {
             error!("Failed to create zone: {}", e);
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("create_zone").unwrap());
             context.insert("action", "/zones/create");
@@ -576,13 +616,14 @@ async fn create_zone(
             context.insert("zone_name", &form.zone_name);
             context.insert("content", &form.content);
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/form.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/form.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -594,41 +635,42 @@ async fn delete_zone(
     data: web::Data<AppData>,
     session: Session,
     path: web::Path<String>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let zone_name = path.into_inner();
-    
+
     let mut bind9 = data.bind9_manager.write();
     match bind9.delete_zone(&zone_name).await {
         Ok(_) => {
             // 删除成功后重新加载BIND9
             let _ = bind9.reload().await;
-            
+
             Ok(HttpResponse::Found()
                 .append_header(("Location", "/zones"))
                 .finish())
         }
         Err(e) => {
             error!("Failed to delete zone {}: {}", zone_name, e);
-            
+
             let lang = Language::from_request(&req);
             let t = lang.get_translations();
-            
+
             let bind9 = data.bind9_manager.read();
             let zones = bind9.list_zones().await.unwrap_or_default();
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("zones_title").unwrap());
             context.insert("zones", &zones);
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/list.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/list.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -640,22 +682,25 @@ async fn check_zone(
     data: web::Data<AppData>,
     session: Session,
     path: web::Path<String>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let zone_name = path.into_inner();
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let bind9 = data.bind9_manager.read();
     let result = bind9.check_zone(&zone_name).await;
     let content = bind9.read_zone(&zone_name).await.unwrap_or_default();
-    
+
     let mut context = Context::new();
-    context.insert("title", &format!("{}: {}", t.get("zones_title").unwrap(), zone_name));
+    context.insert(
+        "title",
+        &format!("{}: {}", t.get("zones_title").unwrap(), zone_name),
+    );
     context.insert("zone", &zone_name);
     context.insert("content", &content);
     context.insert("t", &t);
-    
+
     match result {
         Ok(msg) => {
             context.insert("message", &msg);
@@ -664,13 +709,14 @@ async fn check_zone(
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
         }
     }
-    
-    let rendered = data.tera.render("zones/edit.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
@@ -680,43 +726,48 @@ async fn zone_view(
     data: web::Data<AppData>,
     session: Session,
     path: web::Path<String>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let zone = path.into_inner();
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let bind9 = data.bind9_manager.read();
     match bind9.read_zone(&zone).await {
         Ok(content) => {
             let mut context = Context::new();
-            context.insert("title", &format!("{}: {}", t.get("zones_title").unwrap(), zone));
+            context.insert(
+                "title",
+                &format!("{}: {}", t.get("zones_title").unwrap(), zone),
+            );
             context.insert("zone", &zone);
             context.insert("content", &content);
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/edit.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
         Err(e) => {
             error!("Failed to read zone {}: {}", zone, e);
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("zones_title").unwrap());
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/list.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/list.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -734,56 +785,64 @@ async fn zone_save(
     session: Session,
     path: web::Path<String>,
     form: web::Form<ZoneForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let zone_name = path.into_inner();
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut bind9 = data.bind9_manager.write();
     match bind9.write_zone(&zone_name, &form.content).await {
         Ok(_) => {
             // 保存后检查区域文件
             let check_result = bind9.check_zone(&zone_name).await;
-            
+
             // 重新加载服务
             let _ = bind9.reload().await;
-            
+
             let mut context = Context::new();
-            context.insert("title", &format!("{}: {}", t.get("zones_title").unwrap(), zone_name));
+            context.insert(
+                "title",
+                &format!("{}: {}", t.get("zones_title").unwrap(), zone_name),
+            );
             context.insert("zone", &zone_name);
             context.insert("content", &form.content);
             context.insert("t", &t);
-            
+
             match check_result {
                 Ok(msg) => context.insert("message", &msg),
                 Err(e) => context.insert("error", &format!("Saved but error: {}", e)),
             }
-            
-            let rendered = data.tera.render("zones/edit.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
         Err(e) => {
             error!("Failed to save zone {}: {}", zone_name, e);
-            
+
             let mut context = Context::new();
-            context.insert("title", &format!("{}: {}", t.get("zones_title").unwrap(), zone_name));
+            context.insert(
+                "title",
+                &format!("{}: {}", t.get("zones_title").unwrap(), zone_name),
+            );
             context.insert("zone", &zone_name);
             context.insert("content", &form.content);
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("zones/edit.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -800,11 +859,11 @@ async fn service_control(
     data: web::Data<AppData>,
     session: Session,
     form: web::Form<ServiceControlForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut bind9 = data.bind9_manager.write();
     let result = match form.action.as_str() {
         "start" => bind9.start().await,
@@ -813,71 +872,85 @@ async fn service_control(
         "reload" => bind9.reload().await,
         _ => Err(anyhow::anyhow!("Unknown action: {}", form.action)),
     };
-    
+
     let bind9_status = bind9.get_status().await.unwrap_or_default();
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("home_title").unwrap());
     context.insert("status", &bind9_status);
     context.insert("t", &t);
-    
+
     match result {
         Ok(_) => {
-            context.insert("message", &format!("{}: {}", t.get("success").unwrap(), form.action));
+            context.insert(
+                "message",
+                &format!("{}: {}", t.get("success").unwrap(), form.action),
+            );
         }
         Err(e) => {
             error!("Service control error: {}", e);
             context.insert("error", &format!("{}: {}", t.get("error").unwrap(), e));
         }
     }
-    
-    let rendered = data.tera.render("index.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("index.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
 // 用户管理相关处理函数
 #[get("/users")]
-async fn users_list(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn users_list(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let users = data.user_store.get_all();
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("users_title").unwrap());
     context.insert("users", &users);
     context.insert("t", &t);
-    
-    let rendered = data.tera.render("users/list.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("users/list.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
 #[get("/users/create")]
-async fn user_create_form(data: web::Data<AppData>, session: Session, req: HttpRequest) -> Result<impl Responder, ActixError> {
+async fn user_create_form(
+    data: web::Data<AppData>,
+    session: Session,
+    req: HttpRequest,
+) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let mut context = Context::new();
     context.insert("title", t.get("create_user_title").unwrap());
     context.insert("action", "/users/create");
     context.insert("t", &t);
-    
-    let rendered = data.tera.render("users/form.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
@@ -885,7 +958,7 @@ async fn user_create_form(data: web::Data<AppData>, session: Session, req: HttpR
 struct CreateUserForm {
     username: String,
     password: String,
-    is_admin: Option<String>,  // 复选框会发送"on"或不发送
+    is_admin: Option<String>, // 复选框会发送"on"或不发送
 }
 
 #[post("/users/create")]
@@ -893,23 +966,21 @@ async fn user_create(
     data: web::Data<AppData>,
     session: Session,
     form: web::Form<CreateUserForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let new_user = auth::NewUser {
         username: form.username.clone(),
         password: form.password.clone(),
         is_admin: form.is_admin.is_some(),
     };
-    
+
     match data.user_store.create(new_user).await {
-        Ok(_) => {
-            Ok(HttpResponse::Found()
-                .append_header(("Location", "/users"))
-                .finish())
-        }
+        Ok(_) => Ok(HttpResponse::Found()
+            .append_header(("Location", "/users"))
+            .finish()),
         Err(e) => {
             let mut context = Context::new();
             context.insert("title", t.get("create_user_title").unwrap());
@@ -917,13 +988,14 @@ async fn user_create(
             context.insert("error", &e);
             context.insert("username", &form.username);
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("users/form.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -934,27 +1006,31 @@ async fn user_edit_form(
     data: web::Data<AppData>,
     session: Session,
     path: web::Path<String>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let user_id = path.into_inner();
-    let user = data.user_store.get_by_id(&user_id)
-        .ok_or_else(|| ActixError::from(actix_web::error::ErrorNotFound(t.get("user_not_found").unwrap())))?;
-    
+    let user = data.user_store.get_by_id(&user_id).ok_or_else(|| {
+        ActixError::from(actix_web::error::ErrorNotFound(
+            t.get("user_not_found").unwrap(),
+        ))
+    })?;
+
     let mut context = Context::new();
     context.insert("title", t.get("edit_user_title").unwrap());
     context.insert("action", &format!("/users/{}/update", user_id));
     context.insert("user", &user);
     context.insert("t", &t);
-    
-    let rendered = data.tera.render("users/form.html", &context)
-        .map_err(|e| {
-            error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-        })?;
-    
+
+    let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
+        error!("Template error: {}", e);
+        ActixError::from(actix_web::error::ErrorInternalServerError(
+            "Template rendering error",
+        ))
+    })?;
+
     Ok(HttpResponse::Ok().body(rendered))
 }
 
@@ -970,47 +1046,49 @@ async fn user_update(
     session: Session,
     path: web::Path<String>,
     form: web::Form<UpdateUserForm>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     let user_id = path.into_inner();
     let current_user = get_current_user(&data, &session).await?;
-    
+
     // 不允许修改自己的管理员权限
     if current_user.id == user_id && form.is_admin.is_none() {
         return Ok(HttpResponse::BadRequest().body("Cannot remove admin status from yourself"));
     }
-    
+
     let update = auth::UpdateUser {
         password: form.password.clone(),
         is_admin: form.is_admin.clone().map(|_| true).or_else(|| Some(false)),
     };
-    
+
     match data.user_store.update(&user_id, update) {
-        Ok(_) => {
-            Ok(HttpResponse::Found()
-                .append_header(("Location", "/users"))
-                .finish())
-        }
+        Ok(_) => Ok(HttpResponse::Found()
+            .append_header(("Location", "/users"))
+            .finish()),
         Err(e) => {
-            let user = data.user_store.get_by_id(&user_id)
-                .ok_or_else(|| ActixError::from(actix_web::error::ErrorNotFound(t.get("user_not_found").unwrap())))?;
-            
+            let user = data.user_store.get_by_id(&user_id).ok_or_else(|| {
+                ActixError::from(actix_web::error::ErrorNotFound(
+                    t.get("user_not_found").unwrap(),
+                ))
+            })?;
+
             let mut context = Context::new();
             context.insert("title", t.get("edit_user_title").unwrap());
             context.insert("action", &format!("/users/{}/update", user_id));
             context.insert("error", &e);
             context.insert("user", &user);
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("users/form.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }
@@ -1021,55 +1099,55 @@ async fn user_delete(
     data: web::Data<AppData>,
     session: Session,
     path: web::Path<String>,
-    req: HttpRequest
+    req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    
+
     // 获取当前用户
     let current_user = get_current_user(&data, &session).await?;
-    
+
     // 不允许删除自己
     let user_id = path.into_inner();
     if current_user.id == user_id {
         let users = data.user_store.get_all();
-        
+
         let mut context = Context::new();
         context.insert("title", t.get("users_title").unwrap());
         context.insert("users", &users);
         context.insert("error", t.get("cannot_delete_self").unwrap());
         context.insert("t", &t);
-        
-        let rendered = data.tera.render("users/list.html", &context)
-            .map_err(|e| {
-                error!("Template error: {}", e);
-                ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-            })?;
-        
+
+        let rendered = data.tera.render("users/list.html", &context).map_err(|e| {
+            error!("Template error: {}", e);
+            ActixError::from(actix_web::error::ErrorInternalServerError(
+                "Template rendering error",
+            ))
+        })?;
+
         return Ok(HttpResponse::Ok().body(rendered));
     }
-    
+
     match data.user_store.delete(&user_id) {
-        Ok(_) => {
-            Ok(HttpResponse::Found()
-                .append_header(("Location", "/users"))
-                .finish())
-        }
+        Ok(_) => Ok(HttpResponse::Found()
+            .append_header(("Location", "/users"))
+            .finish()),
         Err(e) => {
             let users = data.user_store.get_all();
-            
+
             let mut context = Context::new();
             context.insert("title", t.get("users_title").unwrap());
             context.insert("users", &users);
             context.insert("error", &e);
             context.insert("t", &t);
-            
-            let rendered = data.tera.render("users/list.html", &context)
-                .map_err(|e| {
-                    error!("Template error: {}", e);
-                    ActixError::from(actix_web::error::ErrorInternalServerError("Template rendering error"))
-                })?;
-            
+
+            let rendered = data.tera.render("users/list.html", &context).map_err(|e| {
+                error!("Template error: {}", e);
+                ActixError::from(actix_web::error::ErrorInternalServerError(
+                    "Template rendering error",
+                ))
+            })?;
+
             Ok(HttpResponse::Ok().body(rendered))
         }
     }

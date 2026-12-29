@@ -1,6 +1,6 @@
+use log::{error, warn};
 use serde::Deserialize;
 use std::path::Path;
-use log::{warn, error};
 use tokio::fs;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -52,7 +52,7 @@ impl Config {
         let config: Config = toml::from_str(&contents)?;
         Ok(config)
     }
-    
+
     // 获取会话密钥，确保长度至少为32字节
     pub fn get_session_secret(&self) -> String {
         // 1. 尝试从配置文件获取
@@ -63,7 +63,7 @@ impl Config {
                 error!("Session secret in config file is too short (has {} characters, needs at least 32)", secret.len());
             }
         }
-        
+
         // 2. 尝试从环境变量获取
         if let Ok(secret) = std::env::var("SESSION_SECRET") {
             if secret.len() >= 32 {
@@ -72,15 +72,19 @@ impl Config {
                 error!("SESSION_SECRET environment variable is too short (has {} characters, needs at least 32)", secret.len());
             }
         }
-        
+
         // 3. 生成一个随机的32字节密钥（用于开发环境）
         warn!("Generating random 32-character session secret - USE ONLY FOR DEVELOPMENT!");
         let secret = generate_random_secret(32);
         // 验证生成的密钥长度
-        assert_eq!(secret.len(), 32, "Generated secret must be 32 characters long");
+        assert_eq!(
+            secret.len(),
+            32,
+            "Generated secret must be 32 characters long"
+        );
         secret
     }
-    
+
     // 获取会话过期时间（小时）
     pub fn get_session_ttl(&self) -> u64 {
         self.session.ttl_hours.unwrap_or(24)
@@ -94,13 +98,13 @@ fn generate_random_secret(length: usize) -> String {
     const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ\
                             abcdefghijklmnopqrstuvwxyz\
                             0123456789!@#$%^&*()_-+=[]{}|;:,.<>?";
-    
+
     let secret: String = (0..length)
         .map(|_| {
             let idx = rng.gen_range(0..CHARSET.len());
             CHARSET[idx] as char
         })
         .collect();
-    
+
     secret
 }

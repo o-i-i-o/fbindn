@@ -1,7 +1,7 @@
 use actix_web::HttpRequest;
+use lazy_static::lazy_static;
 use parking_lot::RwLock;
 use std::collections::HashMap;
-use lazy_static::lazy_static;
 
 // 定义支持的语言
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,7 +24,7 @@ impl Language {
         // 默认英文
         Language::Chinese
     }
-    
+
     // 获取对应的翻译映射
     pub fn get_translations(&self) -> &'static HashMap<&'static str, &'static str> {
         match self {
@@ -49,7 +49,7 @@ lazy_static! {
         map.insert("save", "Save");
         map.insert("error", "Error");
         map.insert("success", "Success");
-        
+
         // 页面标题
         map.insert("home_title", "Home");
         map.insert("config_title", "BIND9 Configuration");
@@ -57,7 +57,7 @@ lazy_static! {
         map.insert("users_title", "User Management");
         map.insert("create_user_title", "Create New User");
         map.insert("edit_user_title", "Edit User");
-        
+
         // 错误信息
         map.insert("not_authenticated", "Not authenticated");
         map.insert("invalid_credentials", "Invalid username or password");
@@ -67,7 +67,7 @@ lazy_static! {
         map.insert("cannot_remove_last_admin", "Cannot delete the last admin user");
         map.insert("username_exists", "Username already exists");
         map.insert("zone_dir_not_exists", "Zones directory does not exist");
-        
+
         // 功能文本
         map.insert("service_status", "BIND9 Service Status");
         map.insert("service_control", "Service Control");
@@ -90,10 +90,10 @@ lazy_static! {
         map.insert("check_config", "Check Configuration");
         map.insert("config_valid", "Configuration is valid");
         map.insert("view_logs", "View Logs");
-        
+
         map
     };
-    
+
     // 中文翻译
     static ref CHINESE_TRANSLATIONS: HashMap<&'static str, &'static str> = {
         let mut map = HashMap::new();
@@ -108,7 +108,7 @@ lazy_static! {
         map.insert("save", "保存");
         map.insert("error", "错误");
         map.insert("success", "成功");
-        
+
         // 页面标题
         map.insert("home_title", "首页");
         map.insert("config_title", "BIND9 配置");
@@ -116,7 +116,7 @@ lazy_static! {
         map.insert("users_title", "用户管理");
         map.insert("create_user_title", "创建新用户");
         map.insert("edit_user_title", "编辑用户");
-        
+
         // 错误信息
         map.insert("not_authenticated", "未认证");
         map.insert("invalid_credentials", "用户名或密码无效");
@@ -126,7 +126,7 @@ lazy_static! {
         map.insert("cannot_remove_last_admin", "不能删除最后一个管理员");
         map.insert("username_exists", "用户名已存在");
         map.insert("zone_dir_not_exists", "区域文件目录不存在");
-        
+
         // 功能文本
         map.insert("service_status", "BIND9 服务状态");
         map.insert("service_control", "服务控制");
@@ -149,7 +149,7 @@ lazy_static! {
         map.insert("check_config", "检查配置");
         map.insert("config_valid", "配置有效");
         map.insert("view_logs", "查看日志");
-        
+
         map
     };
 }

@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-11">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if message %}<div class="alert alert-success">{{ message }}</div>{% endif %}
+        {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+        <div class="card mb-3">
+            <div class="card-header">{{ t.tsig_title }}</div>
+            <div class="card-body">
+                <form action="/keys/tsig/create" method="post" class="row g-3 align-items-end mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="tsig_name">{{ t.key_name_label }}</label>
+                        <input type="text" class="form-control" id="tsig_name" name="name"
+                               required pattern="[A-Za-z0-9_.-]+" placeholder="rndc-key / xfer-key">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="tsig_alg">{{ t.algorithm_label }}</label>
+                        <select class="form-select" id="tsig_alg" name="algorithm">
+                            <option value="hmac-sha256">hmac-sha256</option>
+                            <option value="hmac-sha384">hmac-sha384</option>
+                            <option value="hmac-sha512">hmac-sha512</option>
+                            <option value="hmac-sha1">hmac-sha1</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <button type="submit" class="btn btn-primary w-100">{{ t.tsig_generate }}</button>
+                    </div>
+                </form>
+
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>{{ t.key_name_label }}</th>
+                                <th>{{ t.algorithm_label }}</th>
+                                <th>{{ t.secret_label }}</th>
+                                <th>{{ t.created_at_label }}</th>
+                                <th style="width:140px"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for k in tsig_keys %}
+                            <tr>
+                                <td><code>{{ k.name }}</code></td>
+                                <td>{{ k.algorithm }}</td>
+                                <td>
+                                    <code class="app-secret" data-secret="{{ k.secret }}">••••••••</code>
+                                    <button type="button" class="btn btn-sm btn-link p-0 ms-1 app-toggle-secret">{{ t.show }}</button>
+                                </td>
+                                <td class="app-ts" data-ts="{{ k.created_at }}">-</td>
+                                <td class="text-end">
+                                    <form action="/keys/tsig/delete" method="post" class="d-inline"
+                                          onsubmit="return confirm('{{ t.confirm_delete }}');">
+                                        <input type="hidden" name="name" value="{{ k.name }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">{{ t.delete }}</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="5" class="text-muted small">{{ t.tsig_empty }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mt-3">
+                    <div class="form-text">{{ t.tsig_hint }}</div>
+                    <a class="btn btn-sm btn-outline-secondary" href="/keys/tsig/conf">{{ t.tsig_download }}</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">{{ t.dnssec_title }}</div>
+            <div class="card-body">
+                <form action="/keys/dnssec/create" method="post" class="row g-3 align-items-end mb-3">
+                    <div class="col-md-3">
+                        <label class="form-label" for="dnssec_zone">{{ t.zone_name_label }}</label>
+                        <input type="text" class="form-control" id="dnssec_zone" name="zone"
+                               required pattern="[A-Za-z0-9_.-]+" placeholder="example.com">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="dnssec_alg">{{ t.algorithm_label }}</label>
+                        <select class="form-select" id="dnssec_alg" name="algorithm">
+                            <option value="ECDSAP256SHA256">ECDSAP256SHA256</option>
+                            <option value="ED25519">ED25519</option>
+                            <option value="ECDSAP384SHA384">ECDSAP384SHA384</option>
+                            <option value="RSASHA256">RSASHA256 (2048)</option>
+                            <option value="RSASHA512">RSASHA512 (2048)</option>
+                            <option value="ED448">ED448</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" id="dnssec_ksk" name="ksk">
+                            <label class="form-check-label" for="dnssec_ksk">{{ t.dnssec_ksk }}</label>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-primary w-100">{{ t.dnssec_generate }}</button>
+                    </div>
+                </form>
+
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>{{ t.dnssec_filename }}</th>
+                                <th>{{ t.zone_name_label }}</th>
+                                <th>{{ t.algorithm_label }}</th>
+                                <th>{{ t.dnssec_role }}</th>
+                                <th>{{ t.dnssec_keyid }}</th>
+                                <th style="width:100px"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for k in dnssec_keys %}
+                            <tr>
+                                <td><code class="small">{{ k.filename }}</code></td>
+                                <td>{{ k.zone }}</td>
+                                <td>{{ k.algorithm }}</td>
+                                <td><span class="badge app-badge {% if k.role == 'KSK' %}app-badge-primary{% endif %}">{{ k.role }}</span></td>
+                                <td>{{ k.key_id }}</td>
+                                <td class="text-end">
+                                    <form action="/keys/dnssec/delete" method="post" class="d-inline"
+                                          onsubmit="return confirm('{{ t.confirm_delete }}');">
+                                        <input type="hidden" name="filename" value="{{ k.filename }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">{{ t.delete }}</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="6" class="text-muted small">{{ t.dnssec_empty }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="form-text mt-3">{{ t.dnssec_hint }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.app-toggle-secret').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var code = btn.previousElementSibling;
+        var shown = code.dataset.shown === '1';
+        if (shown) {
+            code.textContent = '••••••••';
+            code.dataset.shown = '0';
+            btn.textContent = '{{ t.show }}';
+        } else {
+            code.textContent = code.dataset.secret;
+            code.dataset.shown = '1';
+            btn.textContent = '{{ t.hide }}';
+        }
+    });
+});
+document.querySelectorAll('.app-ts').forEach(function (el) {
+    var ts = parseInt(el.dataset.ts, 10);
+    if (ts > 0) el.textContent = new Date(ts * 1000).toLocaleString();
+});
+</script>
+{% endblock %}

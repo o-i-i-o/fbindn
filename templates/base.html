@@ -5,24 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% if title %}{{ title }}{% else %}{{ t.title }}{% endif %} - {{ t.title }}</title>
     <link rel="stylesheet" href="/static/css/bootstrap.min.css">
-    <style>
-        body { padding-top: 4.5rem; }
-        pre.status-output, pre.logs-output {
-            max-height: 24rem;
-            overflow-y: auto;
-            background-color: #212529;
-            color: #f8f9fa;
-            padding: 1rem;
-            border-radius: .375rem;
-        }
-        textarea.monospace { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: .875rem; }
-    </style>
+    <link rel="stylesheet" href="/static/css/app.css?v=6">
 </head>
 <body>
     {% block nav %}
-    <nav class="navbar navbar-expand-md navbar-dark bg-dark fixed-top">
+    <nav class="app-navbar navbar navbar-expand-md fixed-top">
         <div class="container-fluid">
-            <a class="navbar-brand" href="/">{{ t.title }}</a>
+            <a class="app-brand navbar-brand" href="/">
+                <span class="app-brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M3 12h18"></path>
+                        <path d="M12 3a15 15 0 0 1 0 18"></path>
+                        <path d="M12 3a15 15 0 0 0 0 18"></path>
+                    </svg>
+                </span>
+                <span>{{ t.title }}</span>
+            </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarMain"
                     aria-controls="navbarMain" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
@@ -34,39 +34,79 @@
                     <li class="nav-item"><a class="nav-link" href="/options">{{ t.options_title }}</a></li>
                     <li class="nav-item"><a class="nav-link" href="/logging">{{ t.logging_title }}</a></li>
                     <li class="nav-item"><a class="nav-link" href="/config">{{ t.config_title }}</a></li>
-                    <li class="nav-item"><a class="nav-link" href="/tools/dig">{{ t.diagnostics_title }}</a></li>
                     <li class="nav-item"><a class="nav-link" href="/logs">{{ t.logs_title }}</a></li>
                     <li class="nav-item"><a class="nav-link" href="/users">{{ t.users_title }}</a></li>
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle" href="#" role="button"
+                           data-bs-toggle="dropdown" aria-expanded="false">{{ t.tools_menu }}</a>
+                        <ul class="dropdown-menu">
+                            <li><a class="dropdown-item" href="/tools/dig">{{ t.diagnostics_title }}</a></li>
+                            <li><a class="dropdown-item" href="/tools/axfr">{{ t.axfr_title }}</a></li>
+                            <li><a class="dropdown-item" href="/tools/rndc">{{ t.rndc_title }}</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item" href="/stats">{{ t.stats_title }}</a></li>
+                            <li><a class="dropdown-item" href="/keys">{{ t.keys_title }}</a></li>
+                            <li><a class="dropdown-item" href="/backup">{{ t.backup_title }}</a></li>
+                        </ul>
+                    </li>
                 </ul>
                 <ul class="navbar-nav">
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                            🌐
+                        <a class="nav-link app-lang-btn dropdown-toggle" href="#" role="button"
+                           data-bs-toggle="dropdown" aria-expanded="false">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <path d="M2 12h20"></path>
+                                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                            </svg>
+                            <span>{{ t.lang_label }}</span>
                         </a>
                         <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="#" onclick="setLang('zh')">中文</a></li>
+                            <li><a class="dropdown-item" href="#" onclick="setLang('zh')">{{ t.lang_zh }}</a></li>
                             <li><a class="dropdown-item" href="#" onclick="setLang('en')">English</a></li>
                         </ul>
                     </li>
-                    <li class="nav-item"><a class="nav-link" href="/logout">{{ t.logout }}</a></li>
+                    <li class="nav-item"><a class="nav-link app-logout-link" href="/logout">{{ t.logout }}</a></li>
                 </ul>
             </div>
         </div>
     </nav>
     {% endblock %}
 
-    <main class="container-fluid px-4">
+    <main class="container-fluid">
         {% block content %}{% endblock %}
     </main>
 
     <script src="/static/js/jquery-3.7.1.min.js"></script>
     <script src="/static/js/bootstrap.bundle.min.js"></script>
     <script>
-        // 切换语言：写入 Cookie 后刷新，后端按 Cookie 决定语言
+        // Switch language via cookie and reload
         function setLang(lang) {
             document.cookie = 'lang=' + lang + ';path=/;max-age=31536000';
             location.reload();
         }
+
+        // Highlight active navigation item by current path
+        (function () {
+            var path = location.pathname;
+            var links = Array.prototype.slice.call(
+                document.querySelectorAll('.app-navbar .navbar-nav.me-auto .nav-link[href], .app-navbar .dropdown-item[href]')
+            );
+            links.sort(function (a, b) {
+                return b.getAttribute('href').length - a.getAttribute('href').length;
+            });
+            for (var i = 0; i < links.length; i++) {
+                var href = links[i].getAttribute('href');
+                if (path === href || (href !== '/' && path.indexOf(href + '/') === 0)) {
+                    links[i].classList.add('active');
+                    var parentToggle = links[i].closest('.dropdown') &&
+                        links[i].closest('.dropdown').querySelector('.dropdown-toggle');
+                    if (parentToggle) parentToggle.classList.add('active');
+                    break;
+                }
+            }
+        })();
     </script>
     {% block scripts %}{% endblock %}
 </body>

@@ -1,6 +1,8 @@
 use actix_web::{App, HttpServer};
 use log::{error, info};
 use std::env;
+use std::io::Write;
+use std::sync::Mutex;
 use tokio::runtime::Runtime;
 
 // 声明内部模块
@@ -8,12 +10,63 @@ mod auth;
 mod bind9;
 mod config;
 mod db;
+mod features;
 mod i18n;
+mod logs;
+mod options_spec;
 mod server;
 
+// 同时将 env_logger 日志写入 stderr 与文件，便于在「管理日志 - fbindn 运行日志」中查看
+struct TeeWriter {
+    file: Mutex<Option<std::fs::File>>,
+}
+
+impl Write for TeeWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(buf);
+        if let Ok(mut guard) = self.file.lock() {
+            if let Some(f) = guard.as_mut() {
+                let _ = f.write_all(buf);
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let _ = std::io::stderr().flush();
+        if let Ok(mut guard) = self.file.lock() {
+            if let Some(f) = guard.as_mut() {
+                let _ = f.flush();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn init_logger() {
+    let log_path = env::var("FBINDN_LOG_FILE").unwrap_or_else(|_| "logs/fbindn.log".to_string());
+    if let Some(parent) = std::path::Path::new(&log_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| eprintln!("Warning: cannot open log file {}: {}", log_path, e))
+        .ok();
+
+    let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    builder.target(env_logger::Target::Pipe(Box::new(TeeWriter {
+        file: Mutex::new(file),
+    })));
+    builder.format_timestamp_secs();
+    builder.init();
+}
+
 fn main() -> std::io::Result<()> {
-    // 初始化日志
-    env_logger::init();
+    init_logger();
 
     // 创建Tokio运行时
     let rt = Runtime::new()?;

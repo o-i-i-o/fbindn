@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        <div class="card mb-3">
+            <div class="card-header">{{ t.axfr_exec_title }}</div>
+            <div class="card-body">
+                <form action="/tools/axfr" method="get" class="row g-3 align-items-end">
+                    <div class="col-md-4">
+                        <label class="form-label" for="server">{{ t.dns_server_label }}</label>
+                        <input type="text" class="form-control" id="server" name="server"
+                               value="{{ server }}" placeholder="127.0.0.1">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="zone">{{ t.zone_name_label }}</label>
+                        <input type="text" class="form-control" id="zone" name="zone"
+                               value="{{ zone }}" placeholder="example.com">
+                    </div>
+                    <div class="col-md-2">
+                        <button type="submit" class="btn btn-primary w-100">{{ t.axfr_run }}</button>
+                    </div>
+                </form>
+                <div class="form-text mt-2">{{ t.axfr_hint }}</div>
+            </div>
+        </div>
+
+        {% if error %}
+        <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        {% if result is defined and result %}
+        <div class="card">
+            <div class="card-header">{{ t.axfr_output }}</div>
+            <div class="card-body"><pre class="status-output mb-0">{{ result }}</pre></div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

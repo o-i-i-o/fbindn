@@ -103,7 +103,7 @@
 
 {% block scripts %}
 <script>
-// 按区域类型切换表单分区
+// Toggle form sections by zone type
 function toggleSections() {
     var type = document.getElementById('zone_type').value;
     document.getElementById('masterSection').classList.toggle('d-none', type !== 'master');
@@ -113,7 +113,7 @@ function toggleSections() {
 document.getElementById('zone_type').addEventListener('change', toggleSections);
 toggleSections();
 
-// 由网段生成 PTR 反向区域名（192.168.1.0/24 -> 1.168.192.in-addr.arpa）
+// Derive PTR reverse zone name from CIDR
 function genReverse() {
     var net = document.getElementById('reverseNet').value.trim();
     var m = net.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);

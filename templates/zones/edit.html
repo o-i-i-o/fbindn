@@ -180,6 +180,15 @@
                 </div>
             </div>
 
+            <details class="card mb-3 advanced-options">
+                <summary class="card-header">{{ t.zone_advanced_options }}</summary>
+                <div class="card-body">
+                    <div class="form-text mb-3">{{ t.zone_advanced_hint }}</div>
+                    <textarea class="form-control monospace" name="advanced" rows="6"
+                              placeholder="allow-notify { 192.168.1.0/24; };&#10;zone-statistics yes;&#10;request-ixfr yes;&#10;provide-ixfr yes;&#10;notify-delay 5;&#10;max-journal-size 2m;&#10;dnssec-policy default;&#10;inline-signing yes;">{{ zone.advanced }}</textarea>
+                </div>
+            </details>
+
             <div class="card mb-3">
                 <div class="card-header">{{ t.file_extras }}</div>
                 <div class="card-body">
@@ -197,7 +206,7 @@
 <script>
 var RECORD_TYPES = ['A','AAAA','CNAME','MX','NS','TXT','PTR','SRV','CAA','SPF','DNAME','DS','SSHFP','TLSA','SVCB','HTTPS','HINFO','LOC','RP'];
 
-// 提交前将记录表序列化为 JSON
+// Serialize record rows to JSON before submit
 document.getElementById('zoneForm').addEventListener('submit', function() {
     var rows = [];
     document.querySelectorAll('#recordsBody tr').forEach(function(tr) {

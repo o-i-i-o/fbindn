@@ -2,7 +2,7 @@
 
 {% block content %}
 <div class="row">
-    <div class="col-md-10">
+    <div class="col-md-11">
         <h1 class="h3 mb-4">{{ title }}</h1>
 
         {% if message %}
@@ -23,8 +23,11 @@
                         <table class="table table-sm align-middle" id="viewTable">
                             <thead>
                                 <tr>
-                                    <th style="width:25%">{{ t.view_name_label }}</th>
-                                    <th>{{ t.view_match_label }}</th>
+                                    <th style="width:16%">{{ t.view_name_label }}</th>
+                                    <th style="width:22%">{{ t.view_match_label }}</th>
+                                    <th style="width:18%">{{ t.view_match_dest }}</th>
+                                    <th style="width:12%">match-recursive-only</th>
+                                    <th>{{ t.view_extra_options }}</th>
                                     <th style="width:5%"></th>
                                 </tr>
                             </thead>
@@ -33,92 +36,21 @@
                                 <tr>
                                     <td><input type="text" class="form-control form-control-sm" name="view_name" value="{{ v.name }}"></td>
                                     <td><input type="text" class="form-control form-control-sm" name="view_match" value="{{ v.match_clients }}"></td>
+                                    <td><input type="text" class="form-control form-control-sm" name="view_match_dest" value="{{ v.match_destinations }}"></td>
+                                    <td>
+                                        <select class="form-select form-select-sm" name="view_recursive_only">
+                                            <option value="" {% if v.match_recursive_only == '' %}selected{% endif %}>{{ t.unset }}</option>
+                                            <option value="yes" {% if v.match_recursive_only == 'yes' %}selected{% endif %}>yes</option>
+                                            <option value="no" {% if v.match_recursive_only == 'no' %}selected{% endif %}>no</option>
+                                        </select>
+                                    </td>
+                                    <td><input type="text" class="form-control form-control-sm" name="view_options" value="{{ v.options }}" placeholder="recursion yes; allow-query { any; };"></td>
                                     <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest('tr').remove()">×</button></td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
                         <div class="form-text">{{ t.views_hint }}</div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card mb-3">
-                <div class="card-header">{{ t.listen }}</div>
-                <div class="card-body row g-3">
-                    <div class="col-md-2">
-                        <label class="form-label" for="listen_port">{{ t.listen_port }}</label>
-                        <input type="number" class="form-control" id="listen_port" name="listen_port"
-                               value="{{ o.listen_port | default(value='53') }}" placeholder="53">
-                    </div>
-                    <div class="col-md-5">
-                        <label class="form-label" for="listen_on">{{ t.listen_on_label }}</label>
-                        <input type="text" class="form-control" id="listen_on" name="listen_on"
-                               value="{{ o.listen_on }}" placeholder="127.0.0.1, 192.168.1.10">
-                    </div>
-                    <div class="col-md-5">
-                        <label class="form-label" for="listen_on_v6">{{ t.listen_on_v6_label }}</label>
-                        <input type="text" class="form-control" id="listen_on_v6" name="listen_on_v6"
-                               value="{{ o.listen_on_v6 }}" placeholder="::1; any">
-                    </div>
-                </div>
-            </div>
-
-            <div class="card mb-3">
-                <div class="card-header">{{ t.recursion_access }}</div>
-                <div class="card-body row g-3">
-                    <div class="col-md-3">
-                        <label class="form-label" for="recursion">recursion</label>
-                        <select class="form-select" id="recursion" name="recursion">
-                            {% set rv = o.recursion | default(value='') %}
-                            <option value="" {% if rv == '' %}selected{% endif %}>{{ t.unset }}（default yes）</option>
-                            <option value="yes" {% if rv == 'yes' %}selected{% endif %}>yes</option>
-                            <option value="no" {% if rv == 'no' %}selected{% endif %}>no</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label" for="dnssec_validation">dnssec-validation</label>
-                        <select class="form-select" id="dnssec_validation" name="dnssec_validation">
-                            {% set dv = o.dnssec_validation | default(value='') %}
-                            <option value="" {% if dv == '' %}selected{% endif %}>{{ t.unset }}</option>
-                            <option value="yes" {% if dv == 'yes' %}selected{% endif %}>yes</option>
-                            <option value="no" {% if dv == 'no' %}selected{% endif %}>no</option>
-                            <option value="auto" {% if dv == 'auto' %}selected{% endif %}>auto</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label" for="empty_zones_enable">empty-zones-enable</label>
-                        <select class="form-select" id="empty_zones_enable" name="empty_zones_enable">
-                            {% set ez = o.empty_zones_enable | default(value='') %}
-                            <option value="" {% if ez == '' %}selected{% endif %}>{{ t.unset }}</option>
-                            <option value="yes" {% if ez == 'yes' %}selected{% endif %}>yes</option>
-                            <option value="no" {% if ez == 'no' %}selected{% endif %}>no</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label" for="minimal_responses">minimal-responses</label>
-                        <select class="form-select" id="minimal_responses" name="minimal_responses">
-                            {% set mr = o.minimal_responses | default(value='') %}
-                            <option value="" {% if mr == '' %}selected{% endif %}>{{ t.unset }}</option>
-                            <option value="yes" {% if mr == 'yes' %}selected{% endif %}>yes</option>
-                            <option value="no" {% if mr == 'no' %}selected{% endif %}>no</option>
-                        </select>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label" for="allow_query">allow-query</label>
-                        <input type="text" class="form-control" id="allow_query" name="allow_query" value="{{ o.allow_query }}" placeholder="any / localhost localnets / acl-name">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label" for="allow_recursion">allow-recursion</label>
-                        <input type="text" class="form-control" id="allow_recursion" name="allow_recursion" value="{{ o.allow_recursion }}">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label" for="allow_transfer">allow-transfer</label>
-                        <input type="text" class="form-control" id="allow_transfer" name="allow_transfer" value="{{ o.allow_transfer }}">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label" for="allow_update">allow-update</label>
-                        <input type="text" class="form-control" id="allow_update" name="allow_update" value="{{ o.allow_update }}">
                     </div>
                 </div>
             </div>
@@ -152,49 +84,46 @@
                 </div>
             </div>
 
-            <div class="card mb-3">
-                <div class="card-header">{{ t.forwarding }}</div>
+            {% for cat in categories %}
+            <details class="card mb-3 advanced-options" {% if cat.open %}open{% endif %}>
+                <summary class="card-header">{{ cat.title }}</summary>
                 <div class="card-body row g-3">
-                    <div class="col-md-8">
-                        <label class="form-label" for="forwarders">{{ t.forwarders_label }}</label>
-                        <input type="text" class="form-control" id="forwarders" name="forwarders"
-                               value="{{ o.forwarders }}" placeholder="8.8.8.8, 114.114.114.114">
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label" for="forward_only">{{ t.forward_mode }}</label>
-                        <select class="form-select" id="forward_only" name="forward_only">
-                            {% set fo = o.forward_only | default(value='') %}
-                            <option value="" {% if fo == '' %}selected{% endif %}>{{ t.unset }}</option>
-                            <option value="no" {% if fo == 'no' %}selected{% endif %}>{{ t.forward_first }}</option>
-                            <option value="yes" {% if fo == 'yes' %}selected{% endif %}>{{ t.forward_only }}</option>
+                    {% for f in cat.fields %}
+                    <div class="{% if f.kind == 'block' %}col-md-12{% else %}col-md-4{% endif %}">
+                        <label class="form-label" for="{{ f.key }}">
+                            <code>{{ f.label }}</code>
+                        </label>
+                        {% if f.kind == 'bool' or f.kind == 'choice' %}
+                        <select class="form-select" id="{{ f.key }}" name="{{ f.key }}">
+                            <option value="" {% if f.value == '' %}selected{% endif %}>{{ t.unset }}</option>
+                            {% for c in f.choices %}
+                            <option value="{{ c }}" {% if f.value == c %}selected{% endif %}>{{ c }}</option>
+                            {% endfor %}
                         </select>
+                        {% elif f.kind == 'forward' %}
+                        <select class="form-select" id="{{ f.key }}" name="{{ f.key }}">
+                            <option value="" {% if f.value == '' %}selected{% endif %}>{{ t.unset }}</option>
+                            <option value="no" {% if f.value == 'no' %}selected{% endif %}>forward first</option>
+                            <option value="yes" {% if f.value == 'yes' %}selected{% endif %}>forward only</option>
+                        </select>
+                        {% elif f.kind == 'block' %}
+                        <textarea class="form-control monospace" id="{{ f.key }}" name="{{ f.key }}" rows="2"
+                                  placeholder="{{ f.placeholder }}">{{ f.value }}</textarea>
+                        {% else %}
+                        <input type="text" class="form-control" id="{{ f.key }}" name="{{ f.key }}"
+                               value="{{ f.value }}" placeholder="{{ f.placeholder }}">
+                        {% endif %}
+                        {% if f.desc %}<div class="form-text">{{ f.desc }}</div>{% endif %}
                     </div>
+                    {% endfor %}
                 </div>
-            </div>
+            </details>
+            {% endfor %}
 
-            <div class="card mb-3">
-                <div class="card-header">{{ t.others }}</div>
-                <div class="card-body row g-3">
-                    <div class="col-md-6">
-                        <label class="form-label" for="directory">{{ t.directory_label }}</label>
-                        <input type="text" class="form-control" id="directory" name="directory"
-                               value="{{ o.directory }}" placeholder="/var/cache/bind">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label" for="max_cache_size">max-cache-size</label>
-                        <input type="text" class="form-control" id="max_cache_size" name="max_cache_size"
-                               value="{{ o.max_cache_size }}" placeholder="512M">
-                    </div>
-                    <div class="col-md-12">
-                        <label class="form-label" for="extra_options">{{ t.extra_options_label }}</label>
-                        <textarea class="form-control monospace" id="extra_options" name="extra_options" rows="4"
-                                  placeholder="max-cache-ttl 604800;&#10;check-names fail;">{{ o.extra_options }}</textarea>
-                    </div>
-                </div>
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">{{ t.save }}</button>
+                <a href="/config" class="btn btn-outline-secondary">{{ t.config_title }}</a>
             </div>
-
-            <button type="submit" class="btn btn-primary">{{ t.save }}</button>
-            <a href="/config" class="btn btn-outline-secondary">{{ t.config_title }}</a>
         </form>
     </div>
 </div>
@@ -202,7 +131,6 @@
 
 {% block scripts %}
 <script>
-// 提交前将 ACL / 视图行序列化为 JSON
 document.getElementById('optionsForm').addEventListener('submit', function() {
     var acls = [];
     document.querySelectorAll('#aclBody tr').forEach(function(tr) {
@@ -217,10 +145,17 @@ document.getElementById('optionsForm').addEventListener('submit', function() {
     var views = [];
     document.querySelectorAll('#viewBody tr').forEach(function(tr) {
         var inputs = tr.querySelectorAll('input');
+        var sel = tr.querySelector('select');
         if (!inputs[0]) return;
         var name = inputs[0].value.trim();
         if (!name) return;
-        views.push({ name: name, match_clients: inputs[1].value });
+        views.push({
+            name: name,
+            match_clients: inputs[1] ? inputs[1].value : '',
+            match_destinations: inputs[2] ? inputs[2].value : '',
+            match_recursive_only: sel ? sel.value : '',
+            options: inputs[3] ? inputs[3].value : ''
+        });
     });
     document.getElementById('viewData').value = JSON.stringify(views);
 });
@@ -241,6 +176,9 @@ function addViewRow() {
     tr.innerHTML =
         '<td><input type="text" class="form-control form-control-sm" name="view_name" placeholder="internal"></td>' +
         '<td><input type="text" class="form-control form-control-sm" name="view_match" placeholder="10.0.0.0/8 localhost"></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="view_match_dest" placeholder="any;"></td>' +
+        '<td><select class="form-select form-select-sm" name="view_recursive_only"><option value="">{{ t.unset }}</option><option value="yes">yes</option><option value="no">no</option></select></td>' +
+        '<td><input type="text" class="form-control form-control-sm" name="view_options" placeholder="recursion yes; allow-query { any; };"></td>' +
         '<td><button type="button" class="btn btn-sm btn-outline-danger" onclick="this.closest(\'tr\').remove()">×</button></td>';
     tbody.appendChild(tr);
 }

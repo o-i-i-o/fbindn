@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if message %}
+            <div class="alert alert-success">{{ message }}</div>
+        {% endif %}
+        {% if error %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        <div class="card mb-3">
+            <div class="card-header">{{ t.rndc_exec_title }}</div>
+            <div class="card-body">
+                <form action="/tools/rndc/exec" method="post" class="row g-3 align-items-end">
+                    <div class="col-md-4">
+                        <label class="form-label" for="command">{{ t.rndc_command_label }}</label>
+                        <select class="form-select" id="command" name="command">
+                            {% set cmd = command | default(value='status') %}
+                            {% for c in ['status','stats','reconfig','reload','flush','flushname','flushtree','querylog','dumpdb','freeze','thaw','notify','retransfer','validation','tracing','secroots','managed-keys','zonestatus','showzone','fetchlimit'] %}
+                            <option value="{{ c }}" {% if cmd == c %}selected{% endif %}>{{ c }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="arg">{{ t.rndc_arg_label }}</label>
+                        <input type="text" class="form-control" id="arg" name="arg"
+                               value="{% if arg %}{{ arg }}{% endif %}"
+                               placeholder="{{ t.rndc_arg_placeholder }}">
+                    </div>
+                    <div class="col-md-2">
+                        <button type="submit" class="btn btn-primary w-100">{{ t.rndc_run }}</button>
+                    </div>
+                </form>
+                <div class="form-text mt-2">{{ t.rndc_hint }}</div>
+            </div>
+        </div>
+
+        {% if result is defined and result %}
+        <div class="card">
+            <div class="card-header">{{ t.rndc_output }}</div>
+            <div class="card-body">
+                <pre class="status-output mb-0">{{ result }}</pre>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

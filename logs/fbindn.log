@@ -1,0 +1,32 @@
+[2026-12-30T04:39:45Z INFO  bind9_webadmin::server] Using cookie session store (for development only)
+[2026-12-30T04:39:45Z INFO  bind9_webadmin] Starting BIND9 Web Admin on 0.0.0.0:8080
+[2026-12-30T04:39:45Z INFO  actix_server::builder] starting 10 workers
+[2026-12-30T04:39:45Z INFO  actix_server::server] Tokio runtime found; starting in existing Tokio runtime
+[2026-12-30T04:39:45Z INFO  actix_server::server] starting service: "actix-web-service-0.0.0.0:8080", workers: 10, listening on: 0.0.0.0:8080
+[2026-12-30T04:43:13Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:43:14Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:43:26Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:43:42Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:50:38Z ERROR bind9_webadmin::server] Service control error: Unknown action: bogus_action
+[2026-12-30T04:50:54Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:50:54Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:52:12Z INFO  actix_server::server] SIGTERM received; starting graceful shutdown
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] graceful worker shutdown; finishing 1 connections
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::accept] accept thread stopped
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:12Z INFO  actix_server::worker] shutting down idle worker
+[2026-12-30T04:52:13Z INFO  bind9_webadmin::server] Using cookie session store (for development only)
+[2026-12-30T04:52:13Z INFO  bind9_webadmin] Starting BIND9 Web Admin on 0.0.0.0:8080
+[2026-12-30T04:52:13Z INFO  actix_server::builder] starting 10 workers
+[2026-12-30T04:52:13Z INFO  actix_server::server] Tokio runtime found; starting in existing Tokio runtime
+[2026-12-30T04:52:13Z INFO  actix_server::server] starting service: "actix-web-service-0.0.0.0:8080", workers: 10, listening on: 0.0.0.0:8080
+[2026-12-30T04:54:36Z ERROR bind9_webadmin::server] Service control error: Unknown action: bogus_action
+[2026-12-30T04:54:51Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 
+[2026-12-30T04:54:52Z INFO  bind9_webadmin::server] rndc querylog toggled by admin: 

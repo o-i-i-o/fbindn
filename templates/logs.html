@@ -1,26 +1,181 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="row">
-    <div class="col-md-10">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <h1 class="h3 mb-0">{{ title }}</h1>
-            <span class="badge bg-secondary" id="sseStatus">{{ t.sse_connected }}</span>
+<div class="log-page">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h1 class="h3 mb-1">{{ t.logs_title }}</h1>
+            {% if group == 'program' %}
+            <p class="text-muted small mb-0">{{ t.logs_program_group_desc }}</p>
+            {% else %}
+            <p class="text-muted small mb-0">{{ t.logs_admin_group_desc }}</p>
+            {% endif %}
         </div>
-        <p class="text-muted small">{{ t.log_file_label }}：{{ log_file }}（<a href="/logging">{{ t.logging_title }}</a>）</p>
+        <a href="/logging" class="btn btn-outline-secondary btn-sm">{{ t.log_goto_logging }}</a>
+    </div>
 
-        <div class="card mb-3">
-            <div class="card-header">{{ t.recent_logs }}</div>
-            <div class="card-body">
-                <pre class="logs-output mb-0" id="staticLogs">{% if logs %}{{ logs }}{% else %}--{% endif %}</pre>
+    {% if flash_msg %}
+    <div class="alert alert-success">{{ flash_msg }}</div>
+    {% endif %}
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-6">
+            <a href="/logs?tab=queries&lines={{ lines }}" class="log-group-card {% if group == 'program' %}active{% endif %}">
+                <div class="log-group-title">{{ t.logs_program_group }}</div>
+                <div class="log-group-desc">{{ t.logs_program_group_desc }}</div>
+            </a>
+        </div>
+        <div class="col-md-6">
+            <a href="/logs?tab=audit&lines={{ lines }}" class="log-group-card {% if group == 'admin' %}active{% endif %}">
+                <div class="log-group-title">{{ t.logs_admin_group }}</div>
+                <div class="log-group-desc">{{ t.logs_admin_group_desc }}</div>
+            </a>
+        </div>
+    </div>
+
+    <div class="card log-card">
+        <div class="log-subtabs-bar">
+            <div class="log-subtabs">
+                {% if group == 'program' %}
+                <a href="/logs?tab=queries&lines={{ lines }}" class="log-subtab {% if tab == 'queries' %}active{% endif %}">
+                    <span class="log-subtab-name">{{ t.logs_sub_queries }}</span>
+                    <span class="log-subtab-hint">{{ t.logs_sub_queries_hint }}</span>
+                </a>
+                <a href="/logs?tab=runtime&lines={{ lines }}" class="log-subtab {% if tab == 'runtime' %}active{% endif %}">
+                    <span class="log-subtab-name">{{ t.logs_sub_runtime }}</span>
+                    <span class="log-subtab-hint">{{ t.logs_sub_runtime_hint }}</span>
+                </a>
+                {% else %}
+                <a href="/logs?tab=audit&lines={{ lines }}" class="log-subtab {% if tab == 'audit' %}active{% endif %}">
+                    <span class="log-subtab-name">{{ t.logs_sub_audit }}</span>
+                </a>
+                <a href="/logs?tab=app&lines={{ lines }}" class="log-subtab {% if tab == 'app' %}active{% endif %}">
+                    <span class="log-subtab-name">{{ t.logs_sub_app }}</span>
+                </a>
+                {% endif %}
             </div>
+            <span class="log-status-badge is-muted" id="sseBadge">
+                <span class="log-status-dot"></span>
+                <span id="sseBadgeText">{{ t.log_loading }}</span>
+            </span>
         </div>
 
-        <div class="card">
-            <div class="card-header">{{ t.live_logs }}</div>
-            <div class="card-body">
-                <pre class="logs-output mb-0" id="liveLogs" style="max-height: 18rem;"></pre>
+        <div class="card-body">
+            {% if tab == 'queries' %}
+            <div class="log-query-bar">
+                <div class="log-query-item">
+                    <span class="text-muted">{{ t.query_log_file_status }}:</span>
+                    <code>{{ queries_file }}</code>
+                    <span class="badge {% if snap.file_exists %}bg-success{% else %}bg-secondary{% endif %} ms-1" id="qfileExistsBadge">
+                        {% if snap.file_exists %}OK{% else %}—{% endif %}
+                    </span>
+                </div>
+                <div class="log-query-item">
+                    <span class="text-muted">{{ t.query_log_state }}:</span>
+                    {% if snap.query_logging == true %}
+                    <span class="badge bg-success" id="qlogStateBadge">{{ t.query_log_on }}</span>
+                    {% elif snap.query_logging == false %}
+                    <span class="badge bg-secondary" id="qlogStateBadge">{{ t.query_log_off }}</span>
+                    {% else %}
+                    <span class="badge bg-secondary" id="qlogStateBadge">{{ t.query_log_unknown }}</span>
+                    {% endif %}
+                    <form method="post" action="/logs/querylog/toggle" class="d-inline ms-2">
+                        <button type="submit" class="btn btn-outline-primary btn-sm" id="qlogToggleBtn">
+                            {% if snap.query_logging == true %}{{ t.query_log_disable }}{% else %}{{ t.query_log_enable }}{% endif %}
+                        </button>
+                    </form>
+                </div>
             </div>
+            {% endif %}
+
+            <div class="log-toolbar">
+                <div class="log-toolbar-left">
+                    {% if tab == 'queries' or tab == 'runtime' %}
+                    <div class="log-control-group">
+                        <label class="form-label mb-0 small text-muted" for="srcSelect">{{ t.log_source_label }}</label>
+                        <select class="form-select form-select-sm" id="srcSelect">
+                            {% if tab == 'queries' %}
+                            <option value="auto" {% if src == 'auto' %}selected{% endif %}>{{ t.log_src_auto }}</option>
+                            {% endif %}
+                            <option value="journal" {% if src == 'journal' %}selected{% endif %}>{{ t.log_src_journal }}</option>
+                            <option value="file" {% if src == 'file' %}selected{% endif %}>{{ t.log_src_file }}</option>
+                        </select>
+                    </div>
+                    {% endif %}
+                    <div class="log-control-group">
+                        <label class="form-label mb-0 small text-muted" for="linesSelect">{{ t.log_tail_lines }}</label>
+                        <select class="form-select form-select-sm log-lines-select" id="linesSelect">
+                            {% for n in [100, 200, 500, 1000] %}
+                            <option value="{{ n }}" {% if lines == n %}selected{% endif %}>{{ n }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <input type="search" class="form-control form-control-sm log-filter-input" id="logFilter"
+                           placeholder="{{ t.log_filter_placeholder }}">
+                </div>
+                <div class="log-toolbar-right">
+                    <label class="form-check form-switch mb-0 small user-select-none">
+                        <input class="form-check-input" type="checkbox" id="liveToggle" checked>
+                        <span class="form-check-label">{% if tab == 'audit' %}{{ t.log_auto_refresh }}{% else %}{{ t.log_live_push }}{% endif %}</span>
+                    </label>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="refreshBtn">{{ t.log_refresh }}</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="clearBtn">{{ t.log_clear_view }}</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="downloadBtn">{{ t.log_download }}</button>
+                </div>
+            </div>
+
+            <div id="logNotice" class="alert {% if snap.notice_level == 'warning' %}alert-warning{% else %}alert-info{% endif %} log-notice py-2 small" {% if snap.notice == "" %}style="display:none;"{% endif %}>{{ snap.notice }}</div>
+
+            <div class="log-meta-line">
+                <span id="metaSource">{{ snap.source_desc }}</span>
+                <span class="log-meta-sep">·</span>
+                <span>{{ t.log_last_update }}: <span id="metaTime">{{ snap.updated_at }}</span></span>
+                <span class="log-meta-sep">·</span>
+                <span id="metaCount">{{ snap.count }}</span>
+            </div>
+
+            {% if tab == 'audit' %}
+            <div class="table-responsive log-audit-wrap">
+                <table class="table table-hover align-middle mb-0 log-audit-table">
+                    <thead>
+                        <tr>
+                            <th>{{ t.audit_col_time }}</th>
+                            <th>{{ t.audit_col_user }}</th>
+                            <th>{{ t.audit_col_action }}</th>
+                            <th>{{ t.audit_col_detail }}</th>
+                            <th>{{ t.audit_col_ip }}</th>
+                            <th>{{ t.audit_col_status }}</th>
+                        </tr>
+                    </thead>
+                    <tbody id="auditBody">
+                        {% for r in snap.audit_rows %}
+                        <tr>
+                            <td class="text-nowrap text-muted small">{{ r.time }}</td>
+                            <td class="text-nowrap fw-medium">{{ r.username }}</td>
+                            <td class="text-nowrap">{{ r.action }}</td>
+                            <td class="log-audit-detail text-muted small">{{ r.detail }}</td>
+                            <td class="text-nowrap"><code class="small">{{ r.ip }}</code></td>
+                            <td class="text-nowrap">
+                                {% if r.success %}
+                                <span class="badge bg-success">{{ t.audit_success }}</span>
+                                {% else %}
+                                <span class="badge bg-danger">{{ t.audit_fail }} {{ r.status }}</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                        {% if snap.audit_rows | length == 0 %}
+                        <tr class="audit-empty-row"><td colspan="6" class="text-center text-muted py-4">{{ t.audit_empty }}</td></tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="log-terminal" id="logViewer">
+                <div class="log-lines" id="logLines">{% for line in snap.lines %}<div class="log-line">{{ line }}</div>{% endfor %}</div>
+                <div class="log-empty-tip" id="logEmptyTip" {% if snap.lines | length > 0 %}style="display:none;"{% endif %}>{{ t.log_empty }}</div>
+            </div>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -28,29 +183,319 @@
 
 {% block scripts %}
 <script>
-var live = document.getElementById('liveLogs');
-var status = document.getElementById('sseStatus');
-var TXT_CONNECTED = "{{ t.sse_connected }}";
-var TXT_DISCONNECTED = "{{ t.sse_disconnected }}";
+(function () {
+    var CURRENT_TAB = "{{ tab }}";
+    var CURRENT_SRC = "{{ src }}";
+    var CURRENT_LINES = {{ lines }};
+    var TXT_SSE_OK = "{{ t.sse_connected }}";
+    var TXT_SSE_ERR = "{{ t.sse_disconnected }}";
+    var TXT_PAUSED = "{{ t.log_paused }}";
+    var TXT_LOADING = "{{ t.log_loading }}";
+    var TXT_EMPTY = "{{ t.log_empty }}";
+    var TXT_AUDIT_EMPTY = "{{ t.audit_empty }}";
+    var TXT_OK = "{{ t.audit_success }}";
+    var TXT_FAIL = "{{ t.audit_fail }}";
+    var TXT_QON = "{{ t.query_log_on }}";
+    var TXT_QOFF = "{{ t.query_log_off }}";
+    var TXT_QUNK = "{{ t.query_log_unknown }}";
+    var TXT_QEN = "{{ t.query_log_enable }}";
+    var TXT_QDIS = "{{ t.query_log_disable }}";
 
-function appendLine(text) {
-    var lines = text.split('\n');
-    for (var i = 0; i < lines.length; i++) {
-        if (lines[i] === '') continue;
-        live.textContent += lines[i] + '\n';
-    }
-    var content = live.textContent.split('\n');
-    if (content.length > 2000) {
-        live.textContent = content.slice(-1000).join('\n');
-    }
-    live.scrollTop = live.scrollHeight;
-}
+    var badge = document.getElementById('sseBadge');
+    var badgeText = document.getElementById('sseBadgeText');
+    var liveToggle = document.getElementById('liveToggle');
+    var filterInput = document.getElementById('logFilter');
+    var noticeEl = document.getElementById('logNotice');
+    var metaSource = document.getElementById('metaSource');
+    var metaTime = document.getElementById('metaTime');
+    var metaCount = document.getElementById('metaCount');
+    var logViewer = document.getElementById('logViewer');
+    var logLines = document.getElementById('logLines');
+    var logEmptyTip = document.getElementById('logEmptyTip');
+    var auditBody = document.getElementById('auditBody');
 
-var es = new EventSource('/logs/stream');
-es.onopen = function() { status.textContent = TXT_CONNECTED; status.className = 'badge bg-success'; };
-es.onmessage = function(e) {
-    if (e.data !== undefined) { appendLine(e.data); }
-};
-es.onerror = function() { status.textContent = TXT_DISCONNECTED; status.className = 'badge bg-warning text-dark'; };
+    var allLines = [];
+    if (logLines) {
+        Array.prototype.forEach.call(logLines.children, function (el) {
+            allLines.push(el.textContent);
+        });
+    }
+    var lastAuditRows = [];
+    var es = null;
+    var pollTimer = null;
+
+    function setBadge(text, cls) {
+        badgeText.textContent = text;
+        badge.className = 'log-status-badge ' + cls;
+    }
+
+    function matches(line) {
+        var q = filterInput.value.trim().toLowerCase();
+        return !q || line.toLowerCase().indexOf(q) !== -1;
+    }
+
+    function makeLogLine(text) {
+        var div = document.createElement('div');
+        div.className = 'log-line';
+        var lower = text.toLowerCase();
+        if (lower.indexOf('error') !== -1 || lower.indexOf('critical') !== -1 || lower.indexOf('query failed') !== -1) {
+            div.className += ' log-lv-err';
+        } else if (lower.indexOf('warning') !== -1 || lower.indexOf('notice') !== -1) {
+            div.className += ' log-lv-warn';
+        } else if (CURRENT_TAB === 'queries') {
+            div.className += ' log-lv-query';
+        }
+        div.textContent = text;
+        return div;
+    }
+
+    function renderLines(scrollBottom) {
+        if (!logLines) return;
+        var frag = document.createDocumentFragment();
+        var visible = 0;
+        for (var i = 0; i < allLines.length; i++) {
+            if (matches(allLines[i])) {
+                frag.appendChild(makeLogLine(allLines[i]));
+                visible++;
+            }
+        }
+        logLines.innerHTML = '';
+        logLines.appendChild(frag);
+        if (logEmptyTip) logEmptyTip.style.display = visible ? 'none' : '';
+        if (scrollBottom && logViewer) logViewer.scrollTop = logViewer.scrollHeight;
+    }
+
+    function appendLiveLines(text) {
+        var incoming = text.split('\n');
+        var wasBottom = logViewer && (logViewer.scrollHeight - logViewer.scrollTop - logViewer.clientHeight < 60);
+        for (var i = 0; i < incoming.length; i++) {
+            var line = incoming[i].replace(/\r$/, '');
+            if (!line) continue;
+            allLines.push(line);
+            if (matches(line) && logLines) {
+                logLines.appendChild(makeLogLine(line));
+            }
+        }
+        if (allLines.length > 3000) {
+            allLines = allLines.slice(-2000);
+        }
+        if (logLines) {
+            while (logLines.children.length > 2000) {
+                logLines.removeChild(logLines.firstChild);
+            }
+        }
+        metaCount.textContent = String(allLines.length);
+        if (logEmptyTip && logLines) {
+            logEmptyTip.style.display = logLines.children.length ? 'none' : '';
+        }
+        if (logViewer && wasBottom) {
+            logViewer.scrollTop = logViewer.scrollHeight;
+        }
+    }
+
+    function renderAuditRows(rows) {
+        if (!auditBody) return;
+        var q = filterInput.value.trim().toLowerCase();
+        auditBody.innerHTML = '';
+        var visible = 0;
+        rows.forEach(function (r) {
+            var detailText = r.detail || '';
+            var hay = (r.time + ' ' + r.username + ' ' + r.action + ' ' + detailText + ' ' + r.ip).toLowerCase();
+            if (q && hay.indexOf(q) === -1) return;
+            visible++;
+            var tr = document.createElement('tr');
+            for (var i = 0; i < 6; i++) tr.appendChild(document.createElement('td'));
+
+            tr.children[0].className = 'text-nowrap text-muted small';
+            tr.children[0].textContent = r.time;
+            tr.children[1].className = 'text-nowrap fw-medium';
+            tr.children[1].textContent = r.username;
+            tr.children[2].className = 'text-nowrap';
+            tr.children[2].textContent = r.action;
+            tr.children[3].className = 'log-audit-detail text-muted small';
+            tr.children[3].textContent = detailText;
+            tr.children[4].className = 'text-nowrap';
+            var code = document.createElement('code');
+            code.className = 'small';
+            code.textContent = r.ip;
+            tr.children[4].appendChild(code);
+            tr.children[5].className = 'text-nowrap';
+            var st = document.createElement('span');
+            st.className = r.success ? 'badge bg-success' : 'badge bg-danger';
+            st.textContent = r.success ? TXT_OK : (TXT_FAIL + ' ' + r.status);
+            tr.children[5].appendChild(st);
+            auditBody.appendChild(tr);
+        });
+        if (visible === 0) {
+            var trEmpty = document.createElement('tr');
+            trEmpty.className = 'audit-empty-row';
+            var td = document.createElement('td');
+            td.colSpan = 6;
+            td.className = 'text-center text-muted py-4';
+            td.textContent = TXT_AUDIT_EMPTY;
+            trEmpty.appendChild(td);
+            auditBody.appendChild(trEmpty);
+        }
+        metaCount.textContent = String(visible);
+    }
+
+    function updateQueryMeta(data) {
+        if (CURRENT_TAB !== 'queries') return;
+        var st = document.getElementById('qlogStateBadge');
+        var btn = document.getElementById('qlogToggleBtn');
+        var ex = document.getElementById('qfileExistsBadge');
+        if (ex) {
+            ex.className = data.file_exists ? 'badge bg-success ms-1' : 'badge bg-secondary ms-1';
+            ex.textContent = data.file_exists ? 'OK' : '—';
+        }
+        if (st) {
+            if (data.query_logging === true) {
+                st.className = 'badge bg-success';
+                st.textContent = TXT_QON;
+            } else if (data.query_logging === false) {
+                st.className = 'badge bg-secondary';
+                st.textContent = TXT_QOFF;
+            } else {
+                st.className = 'badge bg-secondary';
+                st.textContent = TXT_QUNK;
+            }
+        }
+        if (btn) btn.textContent = (data.query_logging === true) ? TXT_QDIS : TXT_QEN;
+    }
+
+    function updateNotice(data) {
+        if (!noticeEl) return;
+        if (data.notice && data.notice.length) {
+            noticeEl.textContent = data.notice;
+            noticeEl.className = 'alert log-notice py-2 small ' +
+                (data.notice_level === 'warning' ? 'alert-warning' : 'alert-info');
+            noticeEl.style.display = '';
+        } else {
+            noticeEl.style.display = 'none';
+        }
+    }
+
+    function loadSnapshot(silent) {
+        if (!silent) setBadge(TXT_LOADING, 'is-muted');
+        var url = '/api/logs?tab=' + encodeURIComponent(CURRENT_TAB) +
+                  '&src=' + encodeURIComponent(CURRENT_SRC) +
+                  '&lines=' + encodeURIComponent(CURRENT_LINES);
+        return fetch(url, { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                metaSource.textContent = data.source_desc || '';
+                metaTime.textContent = data.updated_at || '';
+                updateNotice(data);
+                updateQueryMeta(data);
+                if (CURRENT_TAB === 'audit') {
+                    lastAuditRows = data.audit_rows || [];
+                    renderAuditRows(lastAuditRows);
+                } else {
+                    allLines = data.lines || [];
+                    metaCount.textContent = String(allLines.length);
+                    renderLines(true);
+                }
+                if (!liveToggle.checked) {
+                    setBadge(TXT_PAUSED, 'is-muted');
+                } else if (CURRENT_TAB === 'audit') {
+                    setBadge(TXT_SSE_OK, 'is-live');
+                }
+            })
+            .catch(function () {
+                setBadge(TXT_SSE_ERR, 'is-warn');
+            });
+    }
+
+    function connectStream() {
+        if (es) { es.close(); es = null; }
+        if (!liveToggle.checked || CURRENT_TAB === 'audit') return;
+        es = new EventSource('/logs/stream?tab=' + encodeURIComponent(CURRENT_TAB) +
+                             '&src=' + encodeURIComponent(CURRENT_SRC));
+        es.onopen = function () { setBadge(TXT_SSE_OK, 'is-live'); };
+        es.onmessage = function (e) {
+            if (e.data !== undefined) appendLiveLines(e.data);
+        };
+        es.onerror = function () { setBadge(TXT_SSE_ERR, 'is-warn'); };
+    }
+
+    function applyLiveMode() {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (!liveToggle.checked) {
+            if (es) { es.close(); es = null; }
+            setBadge(TXT_PAUSED, 'is-muted');
+            return;
+        }
+        if (CURRENT_TAB === 'audit') {
+            setBadge(TXT_SSE_OK, 'is-live');
+            pollTimer = setInterval(function () { loadSnapshot(true); }, 3000);
+        } else {
+            loadSnapshot(true).then(function () { connectStream(); });
+        }
+    }
+
+    filterInput.addEventListener('input', function () {
+        if (CURRENT_TAB === 'audit') {
+            renderAuditRows(lastAuditRows);
+        } else {
+            renderLines(false);
+        }
+    });
+
+    document.getElementById('linesSelect').addEventListener('change', function (e) {
+        CURRENT_LINES = parseInt(e.target.value, 10) || 200;
+        loadSnapshot(false);
+    });
+
+    var srcSelect = document.getElementById('srcSelect');
+    if (srcSelect) {
+        srcSelect.addEventListener('change', function (e) {
+            CURRENT_SRC = e.target.value;
+            loadSnapshot(false).then(function () {
+                if (liveToggle.checked) connectStream();
+            });
+        });
+    }
+
+    liveToggle.addEventListener('change', applyLiveMode);
+    document.getElementById('refreshBtn').addEventListener('click', function () {
+        loadSnapshot(false);
+    });
+    document.getElementById('clearBtn').addEventListener('click', function () {
+        if (CURRENT_TAB === 'audit') {
+            if (auditBody) auditBody.innerHTML = '';
+            metaCount.textContent = '0';
+        } else {
+            allLines = [];
+            renderLines(false);
+        }
+    });
+    document.getElementById('downloadBtn').addEventListener('click', function () {
+        var content = '';
+        if (CURRENT_TAB === 'audit') {
+            var parts = [];
+            Array.prototype.forEach.call(auditBody.querySelectorAll('tr'), function (tr) {
+                if (tr.querySelector('td[colspan]')) return;
+                var cells = [];
+                Array.prototype.forEach.call(tr.querySelectorAll('td'), function (td) { cells.push(td.textContent); });
+                if (cells.length) parts.push(cells.join(' | '));
+            });
+            content = parts.join('\n');
+        } else {
+            content = allLines.filter(matches).join('\n');
+        }
+        var blob = new Blob([content + '\n'], { type: 'text/plain;charset=utf-8' });
+        var a = document.createElement('a');
+        var stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+        a.href = URL.createObjectURL(blob);
+        a.download = 'fbindn-' + CURRENT_TAB + '-' + stamp + '.log';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+
+    if (CURRENT_TAB !== 'audit') renderLines(true);
+    applyLiveMode();
+})();
 </script>
 {% endblock %}

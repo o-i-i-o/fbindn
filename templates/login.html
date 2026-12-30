@@ -3,39 +3,56 @@
 {% block nav %}{% endblock %}
 
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-md-4">
-        <div class="card shadow-sm">
-            <div class="card-header text-center d-flex justify-content-between align-items-center">
-                <span></span>
-                <h2 class="h4 mb-0">{{ t.title }}</h2>
-                <div class="dropdown">
-                    <a class="text-muted" href="#" role="button" data-bs-toggle="dropdown">🌐</a>
-                    <ul class="dropdown-menu dropdown-menu-end">
-                        <li><a class="dropdown-item" href="#" onclick="setLang('zh')">中文</a></li>
-                        <li><a class="dropdown-item" href="#" onclick="setLang('en')">English</a></li>
-                    </ul>
-                </div>
+<div class="login-shell">
+    <div class="login-card">
+        <div class="login-head">
+            <div class="login-title">
+                <span class="app-brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M3 12h18"></path>
+                        <path d="M12 3a15 15 0 0 1 0 18"></path>
+                        <path d="M12 3a15 15 0 0 0 0 18"></path>
+                    </svg>
+                </span>
+                <span>{{ t.title }}</span>
             </div>
-            <div class="card-body">
-                {% if error %}
-                    <div class="alert alert-danger">{{ error }}</div>
-                {% endif %}
+            <div class="dropdown">
+                <a class="app-lang-btn dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown"
+                   aria-expanded="false" title="Language">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <path d="M2 12h20"></path>
+                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                    </svg>
+                </a>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="#" onclick="setLang('zh')">{{ t.lang_zh }}</a></li>
+                    <li><a class="dropdown-item" href="#" onclick="setLang('en')">English</a></li>
+                </ul>
+            </div>
+        </div>
+        <div class="login-body">
+            {% if error %}
+                <div class="alert alert-danger">{{ error }}</div>
+            {% endif %}
 
-                <form action="/authenticate" method="post">
-                    <div class="mb-3">
-                        <label for="username" class="form-label">{{ t.username }}</label>
-                        <input type="text" class="form-control" id="username" name="username" required autofocus>
-                    </div>
-                    <div class="mb-3">
-                        <label for="password" class="form-label">{{ t.password }}</label>
-                        <input type="password" class="form-control" id="password" name="password" placeholder="{{ t.password_placeholder }}" required>
-                    </div>
-                    <div class="d-grid">
-                        <button type="submit" class="btn btn-primary">{{ t.login }}</button>
-                    </div>
-                </form>
-            </div>
+            <form action="/authenticate" method="post">
+                <div class="mb-3">
+                    <label for="username" class="form-label">{{ t.username }}</label>
+                    <input type="text" class="form-control" id="username" name="username" required autofocus>
+                </div>
+                <div class="mb-3">
+                    <label for="password" class="form-label">{{ t.password }}</label>
+                    <input type="password" class="form-control" id="password" name="password"
+                           placeholder="{{ t.password_placeholder }}" required>
+                </div>
+                <div class="d-grid mt-4">
+                    <button type="submit" class="btn btn-primary">{{ t.login }}</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

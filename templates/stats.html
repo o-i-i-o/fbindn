@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-11">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h1 class="h3 mb-0">{{ title }}</h1>
+            <form action="/stats/refresh" method="post">
+                <button type="submit" class="btn btn-primary btn-sm">{{ t.stats_refresh }}</button>
+            </form>
+        </div>
+
+        {% if message %}<div class="alert alert-success">{{ message }}</div>{% endif %}
+        {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+        {% if not has_data %}
+        <div class="alert alert-info">
+            {{ t.stats_empty }} <code>{{ stats_path }}</code>
+        </div>
+        {% else %}
+        <div class="card mb-3">
+            <div class="card-body d-flex flex-wrap gap-3 align-items-center small text-muted">
+                <span>{{ t.stats_source }}: <code>{{ stats_path }}</code></span>
+                <span>{{ t.stats_dump_time }}: <span id="dumpTime">-</span></span>
+            </div>
+        </div>
+
+        <div class="row g-3 mb-3">
+            <div class="col-6 col-lg-3">
+                <div class="card app-kpi"><div class="card-body">
+                    <div class="app-kpi-label">{{ t.stats_total_queries }}</div>
+                    <div class="app-kpi-value">{{ total_queries }}</div>
+                </div></div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="card app-kpi"><div class="card-body">
+                    <div class="app-kpi-label">{{ t.stats_responses }}</div>
+                    <div class="app-kpi-value">{{ responses }}</div>
+                </div></div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="card app-kpi"><div class="card-body">
+                    <div class="app-kpi-label">{{ t.stats_recursion }}</div>
+                    <div class="app-kpi-value">{{ recursion }}</div>
+                </div></div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="card app-kpi"><div class="card-body">
+                    <div class="app-kpi-label">SERVFAIL</div>
+                    <div class="app-kpi-value {% if servfail > 0 %}text-danger{% endif %}">{{ servfail }}</div>
+                </div></div>
+            </div>
+        </div>
+
+        <div class="row g-3 mb-3">
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header">{{ t.stats_query_types }}</div>
+                    <div class="card-body">
+                        <div class="app-chart" data-source="query"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-header">{{ t.stats_rcodes }}</div>
+                    <div class="card-body">
+                        <div class="app-chart" data-source="rcodes"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header">{{ t.stats_ns_stats }}</div>
+            <div class="card-body">
+                <div class="app-chart" data-source="ns"></div>
+            </div>
+        </div>
+
+        <details class="advanced-options card mb-3">
+            <summary class="card-header">{{ t.stats_resolver_stats }}</summary>
+            <div class="card-body">
+                <div class="app-chart" data-source="resolver"></div>
+            </div>
+        </details>
+
+        <details class="advanced-options card mb-3">
+            <summary class="card-header">{{ t.stats_sections }}</summary>
+            <div class="card-body p-0">
+                {% for sec in sections %}
+                <div class="p-3 border-bottom">
+                    <h6 class="mb-2">{{ sec.name }}{% if sec.view %} <span class="badge app-badge">{{ sec.view }}</span>{% endif %}</h6>
+                    <div class="row g-2">
+                        {% for item in sec.items %}
+                        <div class="col-md-4 col-sm-6 d-flex justify-content-between small border rounded px-2 py-1">
+                            <span class="text-muted">{{ item.label }}</span><strong>{{ item.value }}</strong>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </details>
+
+        <details class="advanced-options card">
+            <summary class="card-header">{{ t.stats_raw }}</summary>
+            <div class="card-body"><pre class="status-output mb-0">{{ raw }}</pre></div>
+        </details>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    var ts = {{ dump_time }};
+    var el = document.getElementById('dumpTime');
+    if (el) el.textContent = ts > 0 ? new Date(ts * 1000).toLocaleString() : '-';
+
+    var datasets = {
+        query: {{ incoming_queries_json | safe }},
+        rcodes: {{ outgoing_rcodes_json | safe }},
+        ns: {{ name_server_json | safe }},
+        resolver: {{ resolver_json | safe }}
+    };
+    var colors = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
+    document.querySelectorAll('.app-chart').forEach(function (box) {
+        var data = (datasets[box.dataset.source] || []).slice().sort(function (a, b) { return b.value - a.value; });
+        if (!data.length) { box.innerHTML = '<div class="text-muted small">' + '{{ t.stats_no_data }}' + '</div>'; return; }
+        var max = data[0].value || 1;
+        var total = data.reduce(function (s, i) { return s + i.value; }, 0);
+        var html = '<div class="app-bars">';
+        data.forEach(function (item, idx) {
+            var pct = Math.max((item.value / max) * 100, 1.5);
+            var share = total ? (item.value / total * 100).toFixed(1) : '0.0';
+            html += '<div class="app-bar-row">' +
+                '<div class="app-bar-label" title="' + item.label.replace(/"/g, '&quot;') + '">' + item.label + '</div>' +
+                '<div class="app-bar-track"><div class="app-bar-fill" style="width:' + pct + '%;background:' + colors[idx % colors.length] + '"></div></div>' +
+                '<div class="app-bar-value">' + item.value + ' <span class="text-muted">(' + share + '%)</span></div>' +
+                '</div>';
+        });
+        html += '</div>';
+        box.innerHTML = html;
+    });
+})();
+</script>
+{% endblock %}

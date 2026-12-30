@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-10">
+        <h1 class="h3 mb-4">{{ title }}</h1>
+
+        {% if message %}<div class="alert alert-success">{{ message }}</div>{% endif %}
+        {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <div class="card h-100">
+                    <div class="card-header">{{ t.backup_export_title }}</div>
+                    <div class="card-body d-flex flex-column">
+                        <p class="small text-muted">{{ t.backup_export_hint }}</p>
+                        <ul class="small text-muted mb-3">
+                            <li>{{ t.backup_list_main }}</li>
+                            <li>{{ t.backup_list_conf }}</li>
+                            <li>{{ t.backup_list_zones }}</li>
+                            <li>{{ t.backup_list_keys }}</li>
+                            <li>{{ t.backup_list_db }}</li>
+                        </ul>
+                        <a class="btn btn-primary mt-auto" href="/backup/export">{{ t.backup_download }}</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card h-100">
+                    <div class="card-header">{{ t.backup_import_title }}</div>
+                    <div class="card-body d-flex flex-column">
+                        <p class="small text-muted">{{ t.backup_import_hint }}</p>
+                        <input type="file" class="form-control mb-3" id="importFile" accept=".tar.gz,.tgz,.gz">
+                        <button type="button" class="btn btn-outline-primary mt-auto" id="importBtn">{{ t.backup_import_run }}</button>
+                        <div class="form-text mt-2" id="importStatus"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">{{ t.backup_history }}</div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr>
+                            <th>{{ t.backup_filename }}</th>
+                            <th>{{ t.backup_size }}</th>
+                            <th>{{ t.backup_time }}</th>
+                            <th style="width:120px"></th>
+                        </tr></thead>
+                        <tbody>
+                            {% for b in backups %}
+                            <tr>
+                                <td><code class="small">{{ b.name }}</code></td>
+                                <td>{{ b.size }}</td>
+                                <td class="app-ts" data-ts="{{ b.mtime }}">-</td>
+                                <td class="text-end">
+                                    <a class="btn btn-sm btn-outline-secondary"
+                                       href="/backup/download/{{ b.name }}">{{ t.backup_download }}</a>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="4" class="text-muted small">{{ t.backup_empty }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.app-ts').forEach(function (el) {
+    var ts = parseInt(el.dataset.ts, 10);
+    if (ts > 0) el.textContent = new Date(ts * 1000).toLocaleString();
+});
+var btn = document.getElementById('importBtn');
+var fileInput = document.getElementById('importFile');
+var status = document.getElementById('importStatus');
+btn.addEventListener('click', function () {
+    var file = fileInput.files[0];
+    if (!file) { status.textContent = '{{ t.backup_select_file }}'; return; }
+    if (!confirm('{{ t.backup_confirm_import }}')) return;
+    btn.disabled = true;
+    status.textContent = '{{ t.backup_uploading }}';
+    fetch('/backup/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file
+    }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+    }).then(function (html) {
+        document.open(); document.write(html); document.close();
+    }).catch(function (e) {
+        status.textContent = '{{ t.backup_import_failed }}: ' + e.message;
+        btn.disabled = false;
+    });
+});
+</script>
+{% endblock %}

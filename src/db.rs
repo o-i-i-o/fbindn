@@ -2,7 +2,7 @@ use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // 用户行
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +51,7 @@ pub struct Zone {
     // 附加内容
     pub extra_options: String, // named.conf 中 zone 块内的附加指令（每行一条）
     pub file_extras: String,   // zone 文件末尾附加的原始记录行
+    pub advanced: String,      // BIND9 zone 级高级指令（allow-notify / zone-statistics 等，每行一条）
 }
 
 // 资源记录行
@@ -83,6 +84,24 @@ pub struct ParsedZone {
 pub struct View {
     pub name: String,
     pub match_clients: String, // 空格分隔的匹配条件
+    pub match_destinations: String,
+    pub match_recursive_only: String,
+    pub options: String, // view 级附加指令（每行一条）
+}
+
+// 管理操作审计日志行
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditLog {
+    pub id: i64,
+    pub created_at: String,
+    pub username: String,
+    pub action: String,
+    pub detail: String,
+    pub method: String,
+    pub path: String,
+    pub status: i32,
+    pub ip: String,
+    pub success: bool,
 }
 
 // SQLite 存储
@@ -95,6 +114,13 @@ const RECORD_TYPES: &[&str] = &[
     "DNSKEY", "NAPTR", "SSHFP", "TLSA", "SVCB", "HTTPS", "HINFO", "LOC", "RP", "NSEC", "NSEC3",
     "NSEC3PARAM", "RRSIG",
 ];
+
+// 模块化配置集合：主文件仅含 include，files 为需要写入 conf/ 的子文件
+#[derive(Debug, Clone)]
+pub struct ConfigSet {
+    pub main: String,
+    pub files: Vec<(String, String)>,
+}
 
 impl Db {
     // 打开（或创建）数据库并初始化表结构
@@ -179,6 +205,27 @@ impl Db {
                 rtype TEXT NOT NULL,
                 value TEXT NOT NULL DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS tsig_keys (
+                name TEXT PRIMARY KEY,
+                algorithm TEXT NOT NULL,
+                secret TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL DEFAULT '',
+                username TEXT NOT NULL DEFAULT '',
+                action TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT '',
+                method TEXT NOT NULL DEFAULT '',
+                path TEXT NOT NULL DEFAULT '',
+                status INTEGER NOT NULL DEFAULT 0,
+                ip TEXT NOT NULL DEFAULT '',
+                success INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_id ON audit_logs(id);
             "#,
         )?;
 
@@ -192,6 +239,39 @@ impl Db {
             .unwrap_or(0);
         if has_view == 0 {
             conn.execute_batch("ALTER TABLE zones ADD COLUMN view TEXT NOT NULL DEFAULT '';")?;
+        }
+
+        // 兼容旧库：zones 表补充 advanced 列
+        let has_advanced: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('zones') WHERE name = 'advanced'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if has_advanced == 0 {
+            conn.execute_batch("ALTER TABLE zones ADD COLUMN advanced TEXT NOT NULL DEFAULT '';")?;
+        }
+
+        // 兼容旧库：views 表补充 BIND9 视图扩展列
+        for (col, decl) in [
+            ("match_destinations", "TEXT NOT NULL DEFAULT ''"),
+            ("match_recursive_only", "TEXT NOT NULL DEFAULT ''"),
+            ("options", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('views') WHERE name = ?1",
+                    [col],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if exists == 0 {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE views ADD COLUMN {} {};",
+                    col, decl
+                ))?;
+            }
         }
 
         Ok(())
@@ -454,6 +534,89 @@ impl Db {
         Ok(())
     }
 
+    // ---------- audit_logs（管理操作审计） ----------
+
+    pub fn insert_audit_log(
+        &self,
+        username: &str,
+        action: &str,
+        detail: &str,
+        method: &str,
+        path: &str,
+        status: i32,
+        ip: &str,
+        success: bool,
+    ) {
+        let conn = self.conn.lock();
+        if conn
+            .execute(
+                "INSERT INTO audit_logs (created_at, username, action, detail, method, path, status, ip, success) \
+                 VALUES (datetime('now','localtime'), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![username, action, detail, method, path, status, ip, if success { 1 } else { 0 }],
+            )
+            .is_ok()
+        {
+            // 仅保留最近 10000 条，避免无限增长
+            let _ = conn.execute(
+                "DELETE FROM audit_logs WHERE id <= (SELECT COALESCE(MAX(id), 0) - 10000 FROM audit_logs)",
+                [],
+            );
+        }
+    }
+
+    fn row_to_audit(r: &rusqlite::Row) -> rusqlite::Result<AuditLog> {
+        Ok(AuditLog {
+            id: r.get(0)?,
+            created_at: r.get(1)?,
+            username: r.get(2)?,
+            action: r.get(3)?,
+            detail: r.get(4)?,
+            method: r.get(5)?,
+            path: r.get(6)?,
+            status: r.get(7)?,
+            ip: r.get(8)?,
+            success: r.get::<_, i64>(9)? != 0,
+        })
+    }
+
+    pub fn get_audit_logs(&self, limit: i64) -> Vec<AuditLog> {
+        let conn = self.conn.lock();
+        let limit = limit.clamp(1, 2000);
+        let sql = "SELECT id, created_at, username, action, detail, method, path, status, ip, success \
+                   FROM (SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?1) ORDER BY id ASC";
+        if let Ok(mut stmt) = conn.prepare(sql) {
+            if let Ok(rows) = stmt.query_map(params![limit], Self::row_to_audit) {
+                return rows.filter_map(|r| r.ok()).collect();
+            }
+        }
+        Vec::new()
+    }
+
+    pub fn get_audit_logs_since(&self, after_id: i64, limit: i64) -> Vec<AuditLog> {
+        let conn = self.conn.lock();
+        let limit = limit.clamp(1, 500);
+        let sql = "SELECT id, created_at, username, action, detail, method, path, status, ip, success \
+                   FROM audit_logs WHERE id > ?1 ORDER BY id ASC LIMIT ?2";
+        if let Ok(mut stmt) = conn.prepare(sql) {
+            if let Ok(rows) = stmt.query_map(params![after_id, limit], Self::row_to_audit) {
+                return rows.filter_map(|r| r.ok()).collect();
+            }
+        }
+        Vec::new()
+    }
+
+    pub fn max_audit_id(&self) -> i64 {
+        let conn = self.conn.lock();
+        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM audit_logs", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    pub fn now_local_string(&self) -> String {
+        let conn = self.conn.lock();
+        conn.query_row("SELECT datetime('now', 'localtime')", [], |r| r.get(0))
+            .unwrap_or_default()
+    }
+
     // ---------- zones ----------
 
     fn row_to_zone(r: &rusqlite::Row) -> rusqlite::Result<Zone> {
@@ -480,10 +643,11 @@ impl Db {
             view: r.get(19)?,
             extra_options: r.get(20)?,
             file_extras: r.get(21)?,
+            advanced: r.get(22)?,
         })
     }
 
-    const ZONE_COLS: &str = "id, name, zone_type, default_ttl, primary_ns, admin_email, serial, refresh, retry, expire, minimum, masters, forward, forwarders, allow_transfer, allow_update, allow_query, notify, also_notify, view, extra_options, file_extras";
+    const ZONE_COLS: &str = "id, name, zone_type, default_ttl, primary_ns, admin_email, serial, refresh, retry, expire, minimum, masters, forward, forwarders, allow_transfer, allow_update, allow_query, notify, also_notify, view, extra_options, file_extras, advanced";
 
     pub fn get_zones(&self) -> Vec<Zone> {
         let conn = self.conn.lock();
@@ -520,13 +684,13 @@ impl Db {
                 "UPDATE zones SET zone_type=?1, default_ttl=?2, primary_ns=?3, admin_email=?4,
                  serial=?5, refresh=?6, retry=?7, expire=?8, minimum=?9, masters=?10, forward=?11,
                  forwarders=?12, allow_transfer=?13, allow_update=?14, allow_query=?15, notify=?16,
-                 also_notify=?17, view=?18, extra_options=?19, file_extras=?20 WHERE id=?21",
+                 also_notify=?17, view=?18, extra_options=?19, file_extras=?20, advanced=?21 WHERE id=?22",
                 params![
                     z.zone_type, z.default_ttl as i64, z.primary_ns, z.admin_email,
                     z.serial as i64, z.refresh as i64, z.retry as i64, z.expire as i64,
                     z.minimum as i64, z.masters, z.forward, z.forwarders, z.allow_transfer,
                     z.allow_update, z.allow_query, z.notify, z.also_notify, z.view,
-                    z.extra_options, z.file_extras, id
+                    z.extra_options, z.file_extras, z.advanced, id
                 ],
             )
             .map_err(|e| format!("Failed to update zone: {}", e))?;
@@ -535,14 +699,14 @@ impl Db {
             tx.execute(
                 "INSERT INTO zones (name, zone_type, default_ttl, primary_ns, admin_email, serial,
                  refresh, retry, expire, minimum, masters, forward, forwarders, allow_transfer,
-                 allow_update, allow_query, notify, also_notify, view, extra_options, file_extras)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+                 allow_update, allow_query, notify, also_notify, view, extra_options, file_extras, advanced)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
                 params![
                     z.name, z.zone_type, z.default_ttl as i64, z.primary_ns, z.admin_email,
                     z.serial as i64, z.refresh as i64, z.retry as i64, z.expire as i64,
                     z.minimum as i64, z.masters, z.forward, z.forwarders, z.allow_transfer,
                     z.allow_update, z.allow_query, z.notify, z.also_notify, z.view,
-                    z.extra_options, z.file_extras
+                    z.extra_options, z.file_extras, z.advanced
                 ],
             )
             .map_err(|e| format!("Failed to create zone: {}", e))?;
@@ -620,7 +784,9 @@ impl Db {
 
     pub fn get_views(&self) -> Vec<View> {
         let conn = self.conn.lock();
-        let mut stmt = match conn.prepare("SELECT name, match_clients FROM views ORDER BY rowid") {
+        let mut stmt = match conn.prepare(
+            "SELECT name, match_clients, match_destinations, match_recursive_only, options FROM views ORDER BY rowid",
+        ) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -628,6 +794,9 @@ impl Db {
             Ok(View {
                 name: r.get(0)?,
                 match_clients: r.get(1)?,
+                match_destinations: r.get(2)?,
+                match_recursive_only: r.get(3)?,
+                options: r.get(4)?,
             })
         })
         .map(|rows| rows.filter_map(|r| r.ok()).collect())
@@ -647,8 +816,14 @@ impl Db {
                 continue;
             }
             tx.execute(
-                "INSERT INTO views (name, match_clients) VALUES (?1, ?2)",
-                params![v.name.trim(), v.match_clients.trim()],
+                "INSERT INTO views (name, match_clients, match_destinations, match_recursive_only, options) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    v.name.trim(),
+                    v.match_clients.trim(),
+                    v.match_destinations.trim(),
+                    v.match_recursive_only.trim(),
+                    v.options.trim()
+                ],
             )
             .map_err(|e| format!("Failed to save view: {}", e))?;
         }
@@ -660,114 +835,64 @@ impl Db {
     // ---------- named.conf 生成 ----------
 
     // 由数据库内容生成 named.conf
-    pub fn generate_named_conf(&self, zones_path: &str) -> String {
-        let mut out = String::from("// 本文件由 bind9-webadmin 自动生成，请通过 Web 表单修改\n\n");
+    // 生成模块化的配置集合：主文件仅含 include，子文件按功能拆分
+    pub fn generate_config_set(&self, zones_path: &str) -> ConfigSet {
+        let data_dir = Path::new(zones_path)
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        // 使用绝对路径作为 include 目标，避免 named-checkconf / named 因工作目录不同找不到子文件
+        let conf_dir = data_dir.join("conf");
+        let conf_dir = conf_dir.canonicalize().unwrap_or_else(|_| {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(&conf_dir)
+        });
+        let mut files: Vec<(String, String)> = Vec::new();
+        let mut includes: Vec<String> = Vec::new();
+        let mut add = |name: &str, content: String| {
+            includes.push(format!("include \"{}\";", conf_dir.join(name).display()));
+            files.push((name.to_string(), content));
+        };
 
-        // ACL 定义
+        // 00-keys.conf：TSIG 密钥（落盘于 data/keys/tsig-keys.conf）
+        let tsig_file = data_dir.join("keys/tsig-keys.conf");
+        if tsig_file.exists() {
+            let abs = tsig_file.canonicalize().unwrap_or(tsig_file);
+            add(
+                "00-keys.conf",
+                format!(
+                    "// TSIG key definitions\ninclude \"{}\";\n",
+                    abs.display()
+                ),
+            );
+        }
+
+        // 10-acl.conf：ACL 定义
+        let mut ab = String::from("// ACL definitions — generated by bind9-webadmin\n\n");
         for acl in self.get_acls() {
             let list = acl_expr(&acl.match_list);
-            out.push_str(&format!("acl \"{}\" {{\n    {}\n}};\n\n", acl.name, list));
+            ab.push_str(&format!("acl \"{}\" {{\n    {}\n}};\n\n", acl.name, list));
         }
+        add("10-acl.conf", ab);
 
-        // options 块
-        out.push_str("options {\n");
-        let opt = |k: &str| self.get_option(k).unwrap_or_default();
-        let listen_on = opt("listen_on");
-        let listen_port = opt("listen_port");
-        let listen_on_v6 = opt("listen_on_v6");
+        // 20-options.conf：全局 options + 顶层语句
+        let (options_block, top_block) = super::options_spec::render_config(|k| {
+            self.get_option(k).unwrap_or_default()
+        });
+        let mut ob = String::from("// Global options — generated by bind9-webadmin\n\n");
+        ob.push_str(&options_block);
+        ob.push_str(&top_block);
+        add("20-options.conf", ob);
 
-        let directory = opt("directory");
-        if !directory.trim().is_empty() {
-            out.push_str(&format!("    directory \"{}\";\n", directory.trim()));
-        }
-
-        if !listen_on.trim().is_empty() {
-            out.push_str(&format!(
-                "    listen-on port {} {{ {} }};\n",
-                if listen_port.trim().is_empty() {
-                    "53".to_string()
-                } else {
-                    listen_port.trim().to_string()
-                },
-                acl_expr(&listen_on)
-            ));
-        }
-        if !listen_on_v6.trim().is_empty() {
-            out.push_str(&format!(
-                "    listen-on-v6 {{ {} }};\n",
-                acl_expr(&listen_on_v6)
-            ));
-        }
-
-        match opt("recursion").as_str() {
-            "yes" => out.push_str("    recursion yes;\n"),
-            "no" => out.push_str("    recursion no;\n"),
-            _ => {}
-        }
-
-        for (key, directive) in [
-            ("allow_query", "allow-query"),
-            ("allow_recursion", "allow-recursion"),
-            ("allow_transfer", "allow-transfer"),
-            ("allow_update", "allow-update"),
-        ] {
-            let v = opt(key);
-            if !v.trim().is_empty() {
-                out.push_str(&format!(
-                    "    {} {{ {} }};\n",
-                    directive,
-                    acl_expr(&v)
-                ));
-            }
-        }
-
-        let forwarders = opt("forwarders");
-        if !forwarders.trim().is_empty() {
-            out.push_str(&format!(
-                "    forwarders {{ {} }};\n",
-                acl_expr(&forwarders)
-            ));
-            match opt("forward_only").as_str() {
-                "yes" => out.push_str("    forward only;\n"),
-                "no" => out.push_str("    forward first;\n"),
-                _ => {}
-            }
-        }
-
-        for (key, directive) in [
-            ("dnssec_validation", "dnssec-validation"),
-            ("empty_zones_enable", "empty-zones-enable"),
-            ("minimal_responses", "minimal-responses"),
-        ] {
-            let v = opt(key);
-            if !v.trim().is_empty() {
-                out.push_str(&format!("    {} {};\n", directive, v.trim()));
-            }
-        }
-
-        let max_cache = opt("max_cache_size");
-        if !max_cache.trim().is_empty() {
-            out.push_str(&format!("    max-cache-size {};\n", max_cache.trim()));
-        }
-
-        // 其他未覆盖的 options 指令（每行一条，原样输出）
-        let extra = opt("extra_options");
-        for line in extra.lines() {
-            let line = line.trim();
-            if !line.is_empty() {
-                out.push_str(&format!("    {}\n", line));
-            }
-        }
-        out.push_str("};\n\n");
-
-        // logging 块
+        // 30-logging.conf：日志配置
+        let mut lb = String::from("// Logging configuration — generated by bind9-webadmin\n\n");
         if self.get_logging_value("enable").as_deref() == Some("yes") {
-            out.push_str("logging {\n");
+            lb.push_str("logging {\n");
             match self.get_logging_value("extra") {
                 Some(extra) if !extra.trim().is_empty() => {
                     for line in extra.lines() {
                         if !line.trim().is_empty() {
-                            out.push_str(&format!("    {}\n", line.trim()));
+                            lb.push_str(&format!("    {}\n", line.trim()));
                         }
                     }
                 }
@@ -778,33 +903,36 @@ impl Db {
                     let severity = self
                         .get_logging_value("queries_severity")
                         .unwrap_or_else(|| "info".to_string());
-                    out.push_str(&format!(
+                    lb.push_str(&format!(
                         "    channel queries_log {{\n        file \"{}\" versions 3 size 20m;\n        severity {};\n        print-time yes;\n        print-severity yes;\n        print-category yes;\n    }};\n",
                         file.trim(),
                         severity.trim()
                     ));
-                    out.push_str("    category queries { queries_log; };\n");
+                    lb.push_str("    category queries { queries_log; };\n");
                     if let Some(def) = self.get_logging_value("default_severity") {
                         if !def.trim().is_empty() {
-                            out.push_str(&format!(
+                            lb.push_str(&format!(
                                 "    channel default_log {{ syslog daemon; severity {}; }};\n",
                                 def.trim()
                             ));
-                            out.push_str("    category default { default_log; };\n");
+                            lb.push_str("    category default { default_log; };\n");
                         }
                     }
                 }
             }
-            out.push_str("};\n\n");
+            lb.push_str("};\n\n");
         }
 
-        // zone 块：定义了视图时按视图分组（BIND9 要求使用视图时所有区域必须在视图内）
+        add("30-logging.conf", lb);
+
+        // 40-zones.conf / 40-views.conf：区域与视图定义
+        let mut zb = String::from("// Zone and view definitions — generated by bind9-webadmin\n\n");
         let zones = self.get_zones();
         let views = self.get_views();
 
         if views.is_empty() {
             for zone in &zones {
-                emit_zone_block(&mut out, zone, zones_path);
+                emit_zone_block(&mut zb, zone, zones_path);
             }
         } else {
             let default_zones: Vec<&Zone> = zones
@@ -813,32 +941,65 @@ impl Db {
                 .collect();
 
             for view in &views {
-                out.push_str(&format!("view \"{}\" {{\n", view.name));
+                zb.push_str(&format!("view \"{}\" {{\n", view.name));
                 if !view.match_clients.trim().is_empty() {
-                    out.push_str(&format!(
+                    zb.push_str(&format!(
                         "    match-clients {{ {} }};\n",
                         acl_expr(&view.match_clients)
                     ));
                 }
-                for zone in zones.iter().filter(|z| z.view == view.name) {
-                    emit_zone_block(&mut out, zone, zones_path);
+                if !view.match_destinations.trim().is_empty() {
+                    zb.push_str(&format!(
+                        "    match-destinations {{ {} }};\n",
+                        acl_expr(&view.match_destinations)
+                    ));
                 }
-                out.push_str("};\n\n");
+                if matches!(view.match_recursive_only.trim(), "yes" | "no") {
+                    zb.push_str(&format!(
+                        "    match-recursive-only {};\n",
+                        view.match_recursive_only.trim()
+                    ));
+                }
+                for line in view.options.lines() {
+                    let line = line.trim();
+                    if !line.is_empty() {
+                        zb.push_str(&format!("    {}\n", line));
+                    }
+                }
+                for zone in zones.iter().filter(|z| z.view == view.name) {
+                    emit_zone_block(&mut zb, zone, zones_path);
+                }
+                zb.push_str("};\n\n");
             }
 
             if !default_zones.is_empty() {
-                out.push_str("view \"default\" {\n    match-clients { any; };\n");
+                zb.push_str("view \"default\" {\n    match-clients { any; };\n");
                 for zone in default_zones {
-                    emit_zone_block(&mut out, zone, zones_path);
+                    emit_zone_block(&mut zb, zone, zones_path);
                 }
-                out.push_str("};\n\n");
+                zb.push_str("};\n\n");
             }
         }
 
-        out
+        let zone_file = if views.is_empty() { "40-zones.conf" } else { "40-views.conf" };
+        add(zone_file, zb);
+
+        // 主配置文件：仅通过 include 引入各模块
+        let mut main = String::from(
+            "// Main configuration — generated by bind9-webadmin, edit via Web forms\n",
+        );
+        main.push_str("// Modular fragments under conf/ included below\n\n");
+        for inc in includes {
+            main.push_str(&inc);
+            main.push('\n');
+        }
+
+        ConfigSet { main, files }
     }
 
-    // 生成标准 zone 文件（master 区域）
+    pub fn generate_named_conf(&self, zones_path: &str) -> String {
+        self.generate_config_set(zones_path).main
+    }
     pub fn generate_zone_file(&self, zone: &Zone) -> String {
         let mut out = String::new();
         out.push_str(&format!("$ORIGIN {}.\n", zone.name));
@@ -862,6 +1023,74 @@ impl Db {
         }
 
         out
+    }
+
+    // ---------- TSIG 密钥 ----------
+
+    pub fn list_tsig_keys(&self) -> Vec<super::features::TsigKey> {
+        let conn = self.conn.lock();
+        let mut stmt = match conn.prepare(
+            "SELECT name, algorithm, secret, created_at FROM tsig_keys ORDER BY name",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |r| {
+            Ok(super::features::TsigKey {
+                name: r.get(0)?,
+                algorithm: r.get(1)?,
+                secret: r.get(2)?,
+                created_at: r.get(3)?,
+            })
+        })
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
+    }
+
+    pub fn add_tsig_key(
+        &self,
+        name: &str,
+        algorithm: &str,
+        secret: &str,
+        created_at: &str,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR REPLACE INTO tsig_keys (name, algorithm, secret, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![name, algorithm, secret, created_at],
+        )
+        .map_err(|e| format!("Failed to save TSIG key: {}", e))?;
+        Ok(())
+    }
+
+    pub fn delete_tsig_key(&self, name: &str) -> Result<(), String> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM tsig_keys WHERE name = ?1", params![name])
+            .map_err(|e| format!("Failed to delete TSIG key: {}", e))?;
+        Ok(())
+    }
+
+    // 导出数据库前将 WAL 内容 checkpoint 到主库文件，保证一致性
+    pub fn checkpoint_wal(&self) -> Result<(), String> {
+        let conn = self.conn.lock();
+        let _: i64 = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .map_err(|e| format!("WAL checkpoint failed: {}", e))?;
+        Ok(())
+    }
+
+    // 使用 SQLite 在线备份 API 从归档数据库恢复到当前连接（无需重启 Web 服务）
+    pub fn restore_from(&self, src_path: &Path) -> Result<(), String> {
+        let src = Connection::open(src_path)
+            .map_err(|e| format!("Failed to open imported database: {}", e))?;
+        let mut dst = self.conn.lock();
+        let backup = rusqlite::backup::Backup::new(&src, &mut dst)
+            .map_err(|e| format!("Failed to init database backup: {}", e))?;
+        let mut backup = backup;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(100), None)
+            .map_err(|e| format!("Failed to restore database: {}", e))?;
+        Ok(())
     }
 }
 
@@ -985,7 +1214,7 @@ fn emit_zone_block(out: &mut String, zone: &Zone, zones_path: &str) {
         ));
     }
 
-    for line in zone.extra_options.lines() {
+    for line in zone.extra_options.lines().chain(zone.advanced.lines()) {
         let line = line.trim();
         if !line.is_empty() {
             out.push_str(&format!("    {}\n", line));
@@ -1197,12 +1426,24 @@ pub fn next_serial(now_secs: u64) -> u32 {
 
 // 校验区域名（防止路径穿越等非法输入）
 pub fn validate_zone_name(name: &str) -> Result<()> {
-    if name.trim().is_empty() {
+    let n = name.trim().trim_end_matches('.');
+    if n.is_empty() {
         return Err(anyhow!("Zone name is empty"));
     }
-    let n = name.trim();
-    if n.contains('/') || n.contains('\\') || n.contains("..") || n.starts_with('.') {
-        return Err(anyhow!("Invalid zone name: {}", n));
+    if n.len() > 253 {
+        return Err(anyhow!("Zone name too long (max 253 chars): {}", n));
+    }
+    // 仅允许 LDH 与常见下划线标签字符，杜绝引号/分号/花括号/空白等注入 named.conf 的字符
+    if !n
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return Err(anyhow!("Invalid characters in zone name: {}", n));
+    }
+    for label in n.split('.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
+            return Err(anyhow!("Invalid label in zone name: {}", n));
+        }
     }
     Ok(())
 }
@@ -1232,5 +1473,30 @@ mod tests {
     #[test]
     fn test_next_serial() {
         assert_eq!(next_serial(0), 1970010101);
+    }
+
+    #[test]
+    fn test_validate_zone_name() {
+        for ok in [
+            "example.com",
+            "2.0.192.in-addr.arpa.",
+            "_msdcs.example.com",
+            "xn--fsqu00a.xn--0zwm56d",
+        ] {
+            assert!(validate_zone_name(ok).is_ok(), "should accept {}", ok);
+        }
+        for bad in [
+            "",
+            "bad zone name!!",
+            "evil.example\"; include \"/tmp/x\"; #",
+            "a/b.com",
+            "..bad.com",
+            "bad..com",
+            "-bad.com",
+            "a;b.com",
+            "x\nzone {}.com",
+        ] {
+            assert!(validate_zone_name(bad).is_err(), "should reject {:?}", bad);
+        }
     }
 }

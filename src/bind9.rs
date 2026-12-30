@@ -80,6 +80,36 @@ impl Bind9Manager {
             .map_err(|e| anyhow!("Failed to write config file: {}", e))
     }
 
+    // 写入模块化配置集合：先写 conf/ 子文件，再写主配置（含备份）
+    pub async fn write_config_set(&self, set: &super::db::ConfigSet) -> Result<()> {
+        let config_path = Path::new(&self.config_path);
+        let conf_dir = config_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("conf");
+        fs::create_dir_all(&conf_dir).await?;
+
+        // 清理旧子配置文件，避免切换视图/区域模式时残留
+        if let Ok(mut entries) = fs::read_dir(&conf_dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let p = entry.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("conf") {
+                    let _ = fs::remove_file(p).await;
+                }
+            }
+        }
+
+        for (name, content) in &set.files {
+            if name.contains('/') || name.contains("..") || !name.ends_with(".conf") {
+                continue;
+            }
+            fs::write(conf_dir.join(name), content)
+                .await
+                .map_err(|e| anyhow!("Failed to write config fragment {}: {}", name, e))?;
+        }
+        self.write_config(&set.main).await
+    }
+
     // 异步列出所有区域文件
     pub async fn list_zone_files(&self) -> Result<Vec<String>> {
         // 先尝试创建目录
@@ -196,27 +226,31 @@ impl Bind9Manager {
 
     // 异步检查区域文件语法
     pub async fn check_zone(&self, zone_name: &str) -> Result<String> {
-        let zone_path = Path::new(&self.zones_path).join(zone_name);
+        let zone_path = Path::new(&self.zones_path).join(format!("{}.db", zone_name));
 
         if !zone_path.exists() {
-            return Err(anyhow!("Zone file not found: {}", zone_name));
+            return Ok(format!("Zone '{}' has no local zone file (forward/slave zone) - skipped", zone_name));
         }
 
         let output = Command::new("named-checkzone")
             .arg(zone_name)
-            .arg(zone_path)
+            .arg(&zone_path)
             .output()
             .await?;
 
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).to_string())
+            Ok(combined)
         } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            Err(anyhow!("Zone file error: {}", stderr))
+            Err(anyhow!("Zone file error: {}", combined))
         }
     }
 
-    // dig 诊断查询
+    // dig 诊断查询（优先使用系统 dig，缺失时回退到内置 Python 查询器）
     pub async fn dig(
         &self,
         server: &str,
@@ -224,26 +258,44 @@ impl Bind9Manager {
         rtype: &str,
         short: bool,
     ) -> Result<String> {
-        let mut cmd = Command::new("dig");
-        if !server.trim().is_empty() {
-            cmd.arg(format!("@{}", server.trim()));
+        let server = server.trim();
+        let mut args: Vec<String> = Vec::new();
+        if !server.is_empty() {
+            args.push(format!("@{}", server));
         }
-        cmd.arg(name);
+        args.push(name.to_string());
         if !rtype.trim().is_empty() {
-            cmd.arg(rtype.trim());
+            args.push(rtype.trim().to_string());
         }
         if short {
-            cmd.arg("+short");
+            args.push("+short".to_string());
         }
 
-        let output = cmd.output().await?;
+        // 优先系统 dig
+        if let Ok(output) = Command::new("dig").args(&args).output().await {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if output.status.success() {
+                return Ok(stdout.to_string());
+            }
+            if !stderr.trim().is_empty() {
+                return Err(anyhow!("dig error: {}", stderr));
+            }
+        }
 
+        // 回退：内置纯 Python DNS 查询器
+        let script = Path::new("static").join("dig_query.py");
+        let output = Command::new("python3")
+            .arg(&script)
+            .args(&args)
+            .output()
+            .await?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if output.status.success() {
-            Ok(stdout.to_string())
+        if output.status.success() || !stdout.trim().is_empty() {
+            Ok(format!("{}{}", stdout, stderr))
         } else {
-            Err(anyhow!("dig error: {}", stderr))
+            Err(anyhow!("DNS query error: {}", stderr))
         }
     }
 
@@ -335,7 +387,9 @@ impl Bind9Manager {
 
     // 异步获取BIND9服务状态
     pub async fn get_status(&self) -> Result<String> {
-        let output = Command::new("systemctl")
+        let output = Command::new("sudo")
+            .arg("-n")
+            .arg("systemctl")
             .arg("status")
             .arg(&self.service_name)
             .output()
@@ -351,7 +405,9 @@ impl Bind9Manager {
 
     // 异步启动BIND9服务
     pub async fn start(&self) -> Result<()> {
-        let output = Command::new("systemctl")
+        let output = Command::new("sudo")
+            .arg("-n")
+            .arg("systemctl")
             .arg("start")
             .arg(&self.service_name)
             .output()
@@ -367,7 +423,9 @@ impl Bind9Manager {
 
     // 异步停止BIND9服务
     pub async fn stop(&self) -> Result<()> {
-        let output = Command::new("systemctl")
+        let output = Command::new("sudo")
+            .arg("-n")
+            .arg("systemctl")
             .arg("stop")
             .arg(&self.service_name)
             .output()
@@ -383,7 +441,9 @@ impl Bind9Manager {
 
     // 异步重启BIND9服务
     pub async fn restart(&self) -> Result<()> {
-        let output = Command::new("systemctl")
+        let output = Command::new("sudo")
+            .arg("-n")
+            .arg("systemctl")
             .arg("restart")
             .arg(&self.service_name)
             .output()
@@ -399,7 +459,9 @@ impl Bind9Manager {
 
     // 异步重新加载BIND9配置
     pub async fn reload(&self) -> Result<()> {
-        let output = Command::new("systemctl")
+        let output = Command::new("sudo")
+            .arg("-n")
+            .arg("systemctl")
             .arg("reload")
             .arg(&self.service_name)
             .output()
@@ -410,6 +472,45 @@ impl Bind9Manager {
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             Err(anyhow!("Failed to reload service: {}", stderr))
+        }
+    }
+
+    // 执行 rndc 命令（仅允许白名单命令，参数是经过校验的单个 token）
+    pub async fn rndc(&self, args: &[String]) -> Result<String> {
+        if args.is_empty() {
+            return Err(anyhow!("Empty rndc command"));
+        }
+        let allowed = [
+            "status", "stats", "reconfig", "reload", "flush", "flushname", "flushtree",
+            "querylog", "dumpdb", "freeze", "thaw", "notify", "retransfer", "validation",
+            "tracing", "secroots", "managed-keys", "zonestatus", "showzone", "fetchlimit",
+            "dnssec", "dnstap", "addzone", "delzone", "modzone", "nta", "vtka",
+        ];
+        if !allowed.contains(&args[0].as_str()) {
+            return Err(anyhow!("rndc command not allowed: {}", args[0]));
+        }
+        for a in args {
+            if a.contains('\n') || a.contains('\r') || a.contains(';') || a.contains('&')
+                || a.contains('|') || a.contains('`') || a.contains('$') {
+                return Err(anyhow!("Invalid character in rndc argument"));
+            }
+        }
+
+        let output = Command::new("sudo")
+            .arg("-n")
+            .arg("rndc")
+            .args(args)
+            .output()
+            .await?;
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if output.status.success() {
+            Ok(combined)
+        } else {
+            Err(anyhow!("{}", combined.trim()))
         }
     }
 }

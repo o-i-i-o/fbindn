@@ -23,20 +23,24 @@ struct TeeWriter {
 
 impl Write for TeeWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let _ = std::io::stderr().write_all(buf);
+        std::io::stderr().write_all(buf)?;
         if let Ok(mut guard) = self.file.lock() {
             if let Some(f) = guard.as_mut() {
-                let _ = f.write_all(buf);
+                if let Err(e) = f.write_all(buf) {
+                    eprintln!("Failed to write log file: {}", e);
+                }
             }
         }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        let _ = std::io::stderr().flush();
+        std::io::stderr().flush()?;
         if let Ok(mut guard) = self.file.lock() {
             if let Some(f) = guard.as_mut() {
-                let _ = f.flush();
+                if let Err(e) = f.flush() {
+                    eprintln!("Failed to flush log file: {}", e);
+                }
             }
         }
         Ok(())
@@ -47,7 +51,9 @@ fn init_logger() {
     let log_path = env::var("FBINDN_LOG_FILE").unwrap_or_else(|_| "logs/fbindn.log".to_string());
     if let Some(parent) = std::path::Path::new(&log_path).parent() {
         if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("Failed to create log directory {}: {}", parent.display(), e);
+            }
         }
     }
     let file = std::fs::OpenOptions::new()
@@ -86,14 +92,13 @@ fn main() -> std::io::Result<()> {
         let app_data = server::create_app_data(config.clone()).await;
 
         // 确保BIND9区域目录存在
-        let bind9_manager = app_data.bind9_manager.read();
+        let bind9_manager = app_data.bind9_manager.read().clone();
         if let Err(e) = bind9_manager.ensure_zones_directory().await {
             error!("Failed to ensure zones directory exists: {}", e);
         }
         if let Err(e) = bind9_manager.ensure_config_file().await {
             error!("Failed to ensure config file exists: {}", e);
         }
-        drop(bind9_manager); // 提前释放读锁
 
         // 启动服务器
         let server_address = format!("{}:{}", config.server.host, config.server.port);

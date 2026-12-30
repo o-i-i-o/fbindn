@@ -47,19 +47,11 @@ impl Language {
         }
     }
 
-    // 语言显示名称
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            Language::Chinese => "中文",
-            Language::English => "English",
-        }
-    }
-
     // 获取该语言的翻译表
     pub fn get_translations(&self) -> &'static HashMap<&'static str, &'static str> {
         match self {
-            Language::Chinese => &*ZH_TRANSLATIONS,
-            Language::English => &*EN_TRANSLATIONS,
+            Language::Chinese => &ZH_TRANSLATIONS,
+            Language::English => &EN_TRANSLATIONS,
         }
     }
 }

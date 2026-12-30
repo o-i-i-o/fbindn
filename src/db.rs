@@ -89,6 +89,18 @@ pub struct View {
     pub options: String, // view 级附加指令（每行一条）
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct AuditLogInput<'a> {
+    pub username: &'a str,
+    pub action: &'a str,
+    pub detail: &'a str,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub status: i32,
+    pub ip: &'a str,
+    pub success: bool,
+}
+
 // 管理操作审计日志行
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditLog {
@@ -285,14 +297,6 @@ impl Db {
             .unwrap_or(0)
     }
 
-    pub fn admin_count(&self) -> i64 {
-        let conn = self.conn.lock();
-        conn.query_row("SELECT COUNT(*) FROM users WHERE is_admin = 1", [], |r| {
-            r.get(0)
-        })
-        .unwrap_or(0)
-    }
-
     pub fn insert_user(
         &self,
         id: &str,
@@ -329,7 +333,7 @@ impl Db {
         conn.query_row(
             "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?1",
             [username],
-            |r| Self::row_to_user(r),
+            Self::row_to_user,
         )
         .ok()
     }
@@ -339,7 +343,7 @@ impl Db {
         conn.query_row(
             "SELECT id, username, password_hash, is_admin FROM users WHERE id = ?1",
             [id],
-            |r| Self::row_to_user(r),
+            Self::row_to_user,
         )
         .ok()
     }
@@ -352,7 +356,7 @@ impl Db {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
-        stmt.query_map([], |r| Self::row_to_user(r))
+        stmt.query_map([], Self::row_to_user)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())
             .unwrap_or_default()
     }
@@ -424,18 +428,6 @@ impl Db {
     }
 
     // ---------- options ----------
-
-    #[allow(dead_code)]
-    pub fn get_options(&self) -> Vec<(String, String)> {
-        let conn = self.conn.lock();
-        let mut stmt = match conn.prepare("SELECT key, value FROM options ORDER BY rowid") {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
-    }
 
     pub fn get_option(&self, key: &str) -> Option<String> {
         let conn = self.conn.lock();
@@ -536,32 +528,30 @@ impl Db {
 
     // ---------- audit_logs（管理操作审计） ----------
 
-    pub fn insert_audit_log(
-        &self,
-        username: &str,
-        action: &str,
-        detail: &str,
-        method: &str,
-        path: &str,
-        status: i32,
-        ip: &str,
-        success: bool,
-    ) {
+    pub fn insert_audit_log(&self, entry: &AuditLogInput<'_>) -> Result<(), String> {
         let conn = self.conn.lock();
-        if conn
-            .execute(
-                "INSERT INTO audit_logs (created_at, username, action, detail, method, path, status, ip, success) \
-                 VALUES (datetime('now','localtime'), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![username, action, detail, method, path, status, ip, if success { 1 } else { 0 }],
-            )
-            .is_ok()
-        {
-            // 仅保留最近 10000 条，避免无限增长
-            let _ = conn.execute(
-                "DELETE FROM audit_logs WHERE id <= (SELECT COALESCE(MAX(id), 0) - 10000 FROM audit_logs)",
-                [],
-            );
-        }
+        conn.execute(
+            "INSERT INTO audit_logs (created_at, username, action, detail, method, path, status, ip, success) \
+             VALUES (datetime('now','localtime'), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                entry.username,
+                entry.action,
+                entry.detail,
+                entry.method,
+                entry.path,
+                entry.status,
+                entry.ip,
+                if entry.success { 1 } else { 0 }
+            ],
+        )
+        .map_err(|e| format!("Failed to insert audit log: {}", e))?;
+        // 仅保留最近 10000 条，避免无限增长
+        conn.execute(
+            "DELETE FROM audit_logs WHERE id <= (SELECT COALESCE(MAX(id), 0) - 10000 FROM audit_logs)",
+            [],
+        )
+        .map_err(|e| format!("Failed to prune audit logs: {}", e))?;
+        Ok(())
     }
 
     fn row_to_audit(r: &rusqlite::Row) -> rusqlite::Result<AuditLog> {
@@ -656,7 +646,7 @@ impl Db {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
-        stmt.query_map([], |r| Self::row_to_zone(r))
+        stmt.query_map([], Self::row_to_zone)
             .map(|rows| rows.filter_map(|r| r.ok()).collect())
             .unwrap_or_default()
     }
@@ -664,7 +654,7 @@ impl Db {
     pub fn get_zone(&self, name: &str) -> Option<Zone> {
         let conn = self.conn.lock();
         let sql = format!("SELECT {} FROM zones WHERE name = ?1", Self::ZONE_COLS);
-        conn.query_row(&sql, [name], |r| Self::row_to_zone(r))
+        conn.query_row(&sql, [name], Self::row_to_zone)
             .ok()
     }
 
@@ -997,9 +987,6 @@ impl Db {
         ConfigSet { main, files }
     }
 
-    pub fn generate_named_conf(&self, zones_path: &str) -> String {
-        self.generate_config_set(zones_path).main
-    }
     pub fn generate_zone_file(&self, zone: &Zone) -> String {
         let mut out = String::new();
         out.push_str(&format!("$ORIGIN {}.\n", zone.name));
@@ -1073,7 +1060,7 @@ impl Db {
     // 导出数据库前将 WAL 内容 checkpoint 到主库文件，保证一致性
     pub fn checkpoint_wal(&self) -> Result<(), String> {
         let conn = self.conn.lock();
-        let _: i64 = conn
+        let _busy: i64 = conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
             .map_err(|e| format!("WAL checkpoint failed: {}", e))?;
         Ok(())
@@ -1086,7 +1073,6 @@ impl Db {
         let mut dst = self.conn.lock();
         let backup = rusqlite::backup::Backup::new(&src, &mut dst)
             .map_err(|e| format!("Failed to init database backup: {}", e))?;
-        let mut backup = backup;
         backup
             .run_to_completion(100, std::time::Duration::from_millis(100), None)
             .map_err(|e| format!("Failed to restore database: {}", e))?;
@@ -1295,8 +1281,7 @@ pub fn parse_zone_file(content: &str) -> ParsedZone {
         if line.is_empty() || line.starts_with('$') {
             if let Some(ttl) = line
                 .strip_prefix("$TTL")
-                .map(|s| s.trim().parse::<u32>().ok())
-                .flatten()
+                .and_then(|s| s.trim().parse::<u32>().ok())
             {
                 result.default_ttl = ttl;
             }

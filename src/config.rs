@@ -49,7 +49,6 @@ pub struct SessionConfig {
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct RedisConfig {
     pub url: String,
-    pub database: Option<u8>,
 }
 
 impl Config {

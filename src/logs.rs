@@ -218,15 +218,14 @@ pub fn resolve_app_log_file() -> String {
     app_log_candidates().pop().unwrap_or_else(|| "logs/fbindn.log".to_string())
 }
 
-fn resolve_runtime_file(db: &Db, config_path: &str) -> String {
-    // 系统默认 syslog 文件存在时优先使用；否则尝试 logging 配置中的 default 文件或系统默认路径
+fn resolve_runtime_file() -> String {
+    // 系统默认 syslog 文件存在时优先使用；否则回退到默认路径
     if Path::new("/var/log/syslog").exists() {
         return "/var/log/syslog".to_string();
     }
     if Path::new("/var/log/messages").exists() {
         return "/var/log/messages".to_string();
     }
-    let _ = (db, config_path);
     "/var/log/syslog".to_string()
 }
 
@@ -370,7 +369,7 @@ pub async fn read_snapshot(
                     };
                 }
             }
-            let fpath = resolve_runtime_file(db, config_path);
+            let fpath = resolve_runtime_file();
             let exists = Path::new(&fpath).exists();
             let content = tail_file(&fpath, lines * 3).await.unwrap_or_default();
             let mut all: Vec<String> = content
@@ -496,7 +495,7 @@ pub async fn resolve_stream_source(
         "app" => StreamSource::File(resolve_app_log_file()),
         "runtime" => {
             if src == "file" {
-                StreamSource::File(resolve_runtime_file(db, config_path))
+                StreamSource::File(resolve_runtime_file())
             } else {
                 StreamSource::JournalRuntime
             }

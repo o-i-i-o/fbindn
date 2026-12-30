@@ -14,7 +14,7 @@ use actix_web::{
 use bcrypt::{hash, DEFAULT_COST};
 use log::{error, info, warn};
 use parking_lot::RwLock;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use tera::{Context, Tera};
@@ -251,12 +251,12 @@ pub async fn create_app_data(config: Config) -> web::Data<AppData> {
 // 获取当前登录用户
 async fn get_current_user(data: &web::Data<AppData>, session: &Session) -> Result<User, ActixError> {
     let username = session.get::<String>("username")?.ok_or_else(|| {
-        ActixError::from(actix_web::error::ErrorUnauthorized("Not authenticated"))
+        actix_web::error::ErrorUnauthorized("Not authenticated")
     })?;
 
     data.db
         .get_user_by_username(&username)
-        .ok_or_else(|| ActixError::from(actix_web::error::ErrorUnauthorized("User not found")))
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("User not found"))
 }
 
 // 获取当前登录用户并要求管理员权限
@@ -387,9 +387,18 @@ pub async fn audit_middleware<B: MessageBody + 'static>(
                 .unwrap_or_else(|| "-".to_string());
             let login_ok = !(path == "/authenticate" && user_after.is_none());
             let success = http_status < 400 && login_ok;
-            db.insert_audit_log(
-                &username, &action, &detail, &method, &path, http_status, &ip, success,
-            );
+            if let Err(e) = db.insert_audit_log(&db::AuditLogInput {
+                username: &username,
+                action: &action,
+                detail: &detail,
+                method: &method,
+                path: &path,
+                status: http_status,
+                ip: &ip,
+                success,
+            }) {
+                error!("Failed to write audit log: {}", e);
+            }
         }
     }
 
@@ -504,8 +513,8 @@ async fn apply_named_conf(
     data: &web::Data<AppData>,
     t: &std::collections::HashMap<&'static str, &'static str>,
 ) -> String {
-    let bind9 = data.bind9_manager.read();
-    let set = data.db.generate_config_set(&bind9.zones_path());
+    let bind9 = data.bind9_manager.read().clone();
+    let set = data.db.generate_config_set(bind9.zones_path());
     if let Err(e) = bind9.write_config_set(&set).await {
         return format!("{}: {}", t.get("msg_conf_write_fail").unwrap(), e);
     }
@@ -532,16 +541,15 @@ async fn index(
     context.insert("t", &t);
 
     // 读取服务状态
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let bind9_status = bind9.get_status().await.unwrap_or_default();
     context.insert("status", &bind9_status);
-    drop(bind9);
 
     let rendered = data.tera.render("index.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -569,9 +577,9 @@ async fn login(
 
     let rendered = data.tera.render("login.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -614,9 +622,9 @@ async fn authenticate(
 
         let rendered = data.tera.render("login.html", &context).map_err(|e| {
             error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError(
+            actix_web::error::ErrorInternalServerError(
                 "Template rendering error",
-            ))
+            )
         })?;
 
         Ok(HttpResponse::Ok().body(rendered))
@@ -639,7 +647,7 @@ async fn status(data: web::Data<AppData>, session: Session) -> Result<impl Respo
         return Ok(HttpResponse::Unauthorized().body("Not authenticated"));
     }
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let bind9_status = bind9.get_status().await.unwrap_or_default();
     Ok(HttpResponse::Ok().body(bind9_status))
 }
@@ -731,9 +739,9 @@ async fn options_view(
     let context = options_context(&data, lang, None);
     let rendered = data.tera.render("options.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
     Ok(HttpResponse::Ok().body(rendered))
 }
@@ -802,8 +810,8 @@ async fn options_save(
 
     // 保存视图定义（如果提供）
     if message.is_empty() {
-        match view_data.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(json) => match serde_json::from_str::<Vec<ViewInput>>(json) {
+        if let Some(json) = view_data.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            match serde_json::from_str::<Vec<ViewInput>>(json) {
                 Ok(items) => {
                     let views: Vec<DnsView> = items
                         .into_iter()
@@ -822,8 +830,7 @@ async fn options_save(
                 Err(e) => {
                     message = format!("{}: {} {}", t.get("error").unwrap(), t.get("msg_view_parse_fail").unwrap(), e);
                 }
-            },
-            None => {}
+            }
         }
     }
 
@@ -833,19 +840,18 @@ async fn options_save(
     }
 
     // 保存后检查配置语法
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     if let Err(e) = bind9.check_config().await {
         message = format!("{}{}", message, fmt_msg(t, "msg_check_warning", &[&e.to_string()]));
     }
-    drop(bind9);
 
     let context = options_context(&data, lang, Some(&message));
 
     let rendered = data.tera.render("options.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -877,9 +883,9 @@ async fn logging_view(
 
     let rendered = data.tera.render("logging.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -933,11 +939,10 @@ async fn logging_save(
         t.get("msg_logging_saved").unwrap().to_string()
     };
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     if let Err(e) = bind9.check_config().await {
         message = format!("{}{}", message, fmt_msg(t, "msg_check_warning", &[&e.to_string()]));
     }
-    drop(bind9);
 
     let keys = [
         "enable",
@@ -955,9 +960,9 @@ async fn logging_save(
 
     let rendered = data.tera.render("logging.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -991,7 +996,7 @@ async fn dig_view(
     context.insert("rtype", &query.rtype.clone().unwrap_or_default());
 
     if let Some(name) = query.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let bind9 = data.bind9_manager.read();
+        let bind9 = data.bind9_manager.read().clone();
         let result = bind9
             .dig(
                 query.server.as_deref().unwrap_or(""),
@@ -1000,7 +1005,6 @@ async fn dig_view(
                 query.short.as_deref() == Some("on"),
             )
             .await;
-        drop(bind9);
 
         match result {
             Ok(output) => context.insert("result", &output),
@@ -1010,9 +1014,9 @@ async fn dig_view(
 
     let rendered = data.tera.render("tools/dig.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -1033,9 +1037,8 @@ async fn rndc_view(
     context.insert("title", t.get("rndc_title").unwrap());
     context.insert("t", &t);
     // 默认展示 rndc status
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let result = bind9.rndc(&["status".to_string()]).await;
-    drop(bind9);
     match result {
         Ok(out) => context.insert("result", &out),
         Err(e) => context.insert("error", &e.to_string()),
@@ -1043,9 +1046,9 @@ async fn rndc_view(
 
     let rendered = data.tera.render("tools/rndc.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
     Ok(HttpResponse::Ok().body(rendered))
 }
@@ -1074,9 +1077,8 @@ async fn rndc_exec(
         }
     }
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let result = bind9.rndc(&args).await;
-    drop(bind9);
 
     let mut context = Context::new();
     context.insert("title", t.get("rndc_title").unwrap());
@@ -1090,9 +1092,9 @@ async fn rndc_exec(
 
     let rendered = data.tera.render("tools/rndc.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
     Ok(HttpResponse::Ok().body(rendered))
 }
@@ -1151,9 +1153,9 @@ fn render_stats_page(
 
     data.tera.render("stats.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })
 }
 
@@ -1177,9 +1179,8 @@ async fn stats_refresh(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let result = bind9.rndc(&["stats".to_string()]).await;
-    drop(bind9);
     let (msg, err) = match result {
         Ok(_) => (Some(fmt_msg(t, "msg_stats_refreshed", &[])), None),
         Err(e) => (None, Some(fmt_msg(t, "msg_stats_refresh_fail", &[&e.to_string()]))),
@@ -1201,14 +1202,23 @@ fn render_keys_page(
     let tsig_conf = features::render_tsig_conf(&tsig_keys);
     // 同步落盘 TSIG 密钥文件（权限 0600），供生成的 named.conf include
     let keys_dir = keys_dir_from_config(&data.config);
-    let _ = std::fs::create_dir_all(&keys_dir);
+    if let Err(e) = std::fs::create_dir_all(&keys_dir) {
+        warn!("Failed to create keys directory {}: {}", keys_dir.display(), e);
+    }
     let conf_path = keys_dir.join("tsig-keys.conf");
     if tsig_keys.is_empty() {
-        let _ = std::fs::remove_file(&conf_path);
+        if conf_path.exists() {
+            if let Err(e) = std::fs::remove_file(&conf_path) {
+                warn!("Failed to remove stale TSIG config {}: {}", conf_path.display(), e);
+            }
+        }
     } else {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::write(&conf_path, &tsig_conf);
-        let _ = std::fs::set_permissions(&conf_path, std::fs::Permissions::from_mode(0o600));
+        if let Err(e) = std::fs::write(&conf_path, &tsig_conf) {
+            warn!("Failed to write TSIG config {}: {}", conf_path.display(), e);
+        } else if let Err(e) = std::fs::set_permissions(&conf_path, std::fs::Permissions::from_mode(0o600)) {
+            warn!("Failed to set TSIG config permissions {}: {}", conf_path.display(), e);
+        }
     }
     let mut context = Context::new();
     context.insert("title", t.get("keys_title").unwrap());
@@ -1224,9 +1234,9 @@ fn render_keys_page(
     }
     data.tera.render("keys.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })
 }
 
@@ -1254,7 +1264,7 @@ async fn tsig_create(
     form: web::Form<TsigCreateForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
-    let _ = require_admin(&data, &session).await?;
+    require_admin(&data, &session).await?;
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
     let (msg, err) = match features::generate_tsig_key(&form.name, &form.algorithm).await {
@@ -1286,10 +1296,10 @@ async fn tsig_delete(
     form: web::Form<KeyDeleteForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
-    let _ = require_admin(&data, &session).await?;
+    require_admin(&data, &session).await?;
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    let (msg, err) = match data.db.delete_tsig_key(&form.name.trim()) {
+    let (msg, err) = match data.db.delete_tsig_key(form.name.trim()) {
         Ok(_) => (Some(fmt_msg(t, "msg_tsig_deleted", &[form.name.trim()])), None),
         Err(e) => (None, Some(e)),
     };
@@ -1329,7 +1339,7 @@ async fn dnssec_create(
     form: web::Form<DnssecCreateForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
-    let _ = require_admin(&data, &session).await?;
+    require_admin(&data, &session).await?;
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
     let dir = dnssec_dir_from_config(&data.config);
@@ -1363,7 +1373,7 @@ async fn dnssec_delete(
     form: web::Form<DnssecDeleteForm>,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
-    let _ = require_admin(&data, &session).await?;
+    require_admin(&data, &session).await?;
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
     let dir = dnssec_dir_from_config(&data.config);
@@ -1419,9 +1429,9 @@ fn render_backup_page(
     }
     data.tera.render("backup.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })
 }
 
@@ -1441,26 +1451,30 @@ async fn backup_export(
     data: web::Data<AppData>,
     _session: Session,
 ) -> Result<impl Responder, ActixError> {
-    let _ = data.db.checkpoint_wal();
+    if let Err(e) = data.db.checkpoint_wal() {
+        warn!("Failed to checkpoint WAL before export: {}", e);
+    }
     let data_dir = data_dir_from_config(&data.config);
     let stamp = chrono_stamp();
     let filename = format!("fbindn-config-{}.tar.gz", stamp);
     let out_path = std::env::temp_dir().join(format!("fbindn-export-{}-{}.tar.gz", now_secs(), Uuid::new_v4()));
     if let Err(e) = features::export_archive(&data_dir, &out_path) {
         error!("Export failed: {}", e);
-        return Err(ActixError::from(actix_web::error::ErrorInternalServerError(
+        return Err(actix_web::error::ErrorInternalServerError(
             format!("Export failed: {}", e),
-        )));
+        ));
     }
     let bytes = match std::fs::read(&out_path) {
         Ok(b) => b,
         Err(e) => {
-            return Err(ActixError::from(actix_web::error::ErrorInternalServerError(
+            return Err(actix_web::error::ErrorInternalServerError(
                 format!("Read archive failed: {}", e),
-            )))
+            ))
         }
     };
-    let _ = std::fs::remove_file(&out_path);
+    if let Err(e) = std::fs::remove_file(&out_path) {
+        warn!("Failed to remove temporary export archive: {}", e);
+    }
     Ok(HttpResponse::Ok()
         .content_type("application/gzip")
         .append_header((
@@ -1511,19 +1525,19 @@ async fn backup_import(
     mut payload: web::Payload,
     req: HttpRequest,
 ) -> Result<impl Responder, ActixError> {
-    let _ = require_admin(&data, &session).await?;
+    require_admin(&data, &session).await?;
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
     let mut body = Vec::new();
     while let Some(chunk) = payload.next().await {
         let chunk = chunk.map_err(|e| {
-            ActixError::from(actix_web::error::ErrorBadRequest(format!("Upload error: {}", e)))
+            actix_web::error::ErrorBadRequest(format!("Upload error: {}", e))
         })?;
         if body.len() + chunk.len() > MAX_IMPORT_SIZE {
-            return Err(ActixError::from(actix_web::error::ErrorPayloadTooLarge(
+            return Err(actix_web::error::ErrorPayloadTooLarge(
                 "Import archive exceeds 50MB",
-            )));
+            ));
         }
         body.extend_from_slice(&chunk);
     }
@@ -1539,14 +1553,16 @@ async fn backup_import(
 
     let tmp = std::env::temp_dir().join(format!("fbindn-import-{}.tar.gz", Uuid::new_v4()));
     if let Err(e) = std::fs::write(&tmp, &body) {
-        return Err(ActixError::from(actix_web::error::ErrorInternalServerError(
+        return Err(actix_web::error::ErrorInternalServerError(
             format!("Write temp file failed: {}", e),
-        )));
+        ));
     }
     let files = match features::validate_archive(&tmp) {
         Ok(f) => f,
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            if let Err(e) = std::fs::remove_file(&tmp) {
+                warn!("Failed to remove temporary upload file: {}", e);
+            }
             return Ok(HttpResponse::Ok().body(render_backup_page(
                 &data,
                 t,
@@ -1558,7 +1574,8 @@ async fn backup_import(
 
     let data_dir = data_dir_from_config(&data.config);
     let backups_dir = data_dir.join("backups");
-    let _ = std::fs::create_dir_all(&backups_dir);
+    std::fs::create_dir_all(&backups_dir)
+        .map_err(|e| actix_web::error::ErrorInternalServerError(format!("Create backups dir failed: {}", e)))?;
     let backup_path = backups_dir.join(format!("pre-import-{}.tar.gz", chrono_stamp()));
     let (msg, err) = match features::export_archive(&data_dir, &backup_path) {
         Ok(_) => {
@@ -1577,10 +1594,25 @@ async fn backup_import(
                                 let src = stage.join(sub);
                                 if src.exists() {
                                     let dst = data_dir.join(sub);
-                                    let _ = std::fs::remove_dir_all(&dst);
-                                    let _ = std::fs::create_dir_all(&dst);
+                                    let remove_res = if dst.exists() {
+                                        std::fs::remove_dir_all(&dst)
+                                    } else {
+                                        Ok(())
+                                    };
+                                    if let Err(e) = remove_res.and_then(|_| std::fs::create_dir_all(&dst)) {
+                                        let msg_e = e.to_string();
+                                        if let Err(re) = std::fs::remove_dir_all(&stage) {
+                                            warn!("Failed to remove staging dir: {}", re);
+                                        }
+                                        return Ok(HttpResponse::Ok().body(render_backup_page(
+                                            &data, t, None,
+                                            Some(&fmt_msg(t, "msg_import_copy_fail", &[sub, &msg_e])),
+                                        )?));
+                                    }
                                     if let Err(e) = copy_dir_all(&src, &dst) {
-                                        let _ = std::fs::remove_dir_all(&stage);
+                                        if let Err(re) = std::fs::remove_dir_all(&stage) {
+                                            warn!("Failed to remove staging dir: {}", re);
+                                        }
                                         return Ok(HttpResponse::Ok().body(render_backup_page(
                                             &data, t, None,
                                             Some(&fmt_msg(t, "msg_import_copy_fail", &[sub, &e.to_string()])),
@@ -1589,14 +1621,17 @@ async fn backup_import(
                                 }
                             }
                             if stage.join("named.conf").exists() {
-                                let _ = std::fs::copy(
+                                if let Err(e) = std::fs::copy(
                                     stage.join("named.conf"),
                                     data_dir.join("named.conf"),
-                                );
+                                ) {
+                                    warn!("Failed to restore named.conf: {}", e);
+                                }
                             }
-                            let bind9 = data.bind9_manager.read();
-                            let _ = bind9.reload().await;
-                            drop(bind9);
+                            let bind9 = data.bind9_manager.read().clone();
+                            if let Err(e) = bind9.reload().await {
+                                warn!("Failed to reload BIND9 after import: {}", e);
+                            }
                             (Some(fmt_msg(t, "msg_import_ok", &[&files.len().to_string(), &backup_path.display().to_string()])), None)
                         }
                         Err(e) => (None, Some(fmt_msg(t, "msg_import_db_fail", &[&e.to_string()]))),
@@ -1604,12 +1639,16 @@ async fn backup_import(
                 }
                 Err(e) => (None, Some(fmt_msg(t, "msg_import_extract_fail", &[&e.to_string()]))),
             };
-            let _ = std::fs::remove_dir_all(&stage);
+            if let Err(e) = std::fs::remove_dir_all(&stage) {
+                warn!("Failed to remove staging dir: {}", e);
+            }
             res
         }
         Err(e) => (None, Some(fmt_msg(t, "msg_import_backup_fail", &[&e.to_string()]))),
     };
-    let _ = std::fs::remove_file(&tmp);
+    if let Err(e) = std::fs::remove_file(&tmp) {
+        warn!("Failed to remove temporary upload file: {}", e);
+    }
     Ok(HttpResponse::Ok().body(render_backup_page(&data, t, msg.as_deref(), err.as_deref())?))
 }
 
@@ -1621,14 +1660,14 @@ async fn backup_download(
 ) -> Result<impl Responder, ActixError> {
     let safe = features::safe_download_name(&name);
     if safe != name.as_str() || !safe.ends_with(".tar.gz") {
-        return Err(ActixError::from(actix_web::error::ErrorNotFound("Not found")));
+        return Err(actix_web::error::ErrorNotFound("Not found"));
     }
     let path = data_dir_from_config(&data.config)
         .join("backups")
         .join(&safe);
     let bytes = match std::fs::read(&path) {
         Ok(b) => b,
-        Err(_) => return Err(ActixError::from(actix_web::error::ErrorNotFound("Not found"))),
+        Err(_) => return Err(actix_web::error::ErrorNotFound("Not found")),
     };
     Ok(HttpResponse::Ok()
         .content_type("application/gzip")
@@ -1677,9 +1716,9 @@ async fn axfr_view(
 
     let rendered = data.tera.render("tools/axfr.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
     Ok(HttpResponse::Ok().body(rendered))
 }
@@ -1692,9 +1731,8 @@ fn config_context(
     message: Option<&str>,
     error: Option<&str>,
 ) -> Context {
-    let bind9 = data.bind9_manager.read();
-    let set = data.db.generate_config_set(&bind9.zones_path());
-    drop(bind9);
+    let bind9 = data.bind9_manager.read().clone();
+    let set = data.db.generate_config_set(bind9.zones_path());
     let fragments: Vec<serde_json::Value> = set
         .files
         .iter()
@@ -1727,9 +1765,9 @@ async fn config_view(
     let context = config_context(&data, t, None, None);
     let rendered = data.tera.render("config.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
     Ok(HttpResponse::Ok().body(rendered))
 }
@@ -1743,9 +1781,8 @@ async fn check_config(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let result = bind9.check_config().await;
-    drop(bind9);
     let (msg, err) = match result {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{}: {}", t.get("error").unwrap(), e))),
@@ -1753,9 +1790,9 @@ async fn check_config(
     let context = config_context(&data, t, msg.as_deref(), err.as_deref());
     let rendered = data.tera.render("config.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
     Ok(HttpResponse::Ok().body(rendered))
 }
@@ -1805,7 +1842,7 @@ async fn view_logs(
     let src = normalize_log_src(tab, query.src.as_deref());
     let lines = query.lines.unwrap_or(200).clamp(50, 2000);
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let snapshot = logs::read_snapshot(
         &data.db,
         &bind9,
@@ -1816,7 +1853,6 @@ async fn view_logs(
         t,
     )
     .await;
-    drop(bind9);
 
     let flash_msg = session.get::<String>("flash_msg").ok().flatten();
     if flash_msg.is_some() {
@@ -1837,9 +1873,9 @@ async fn view_logs(
 
     let rendered = data.tera.render("logs.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -1858,7 +1894,7 @@ async fn logs_api(
     let src = normalize_log_src(tab, query.src.as_deref());
     let lines = query.lines.unwrap_or(200).clamp(50, 2000);
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let snapshot = logs::read_snapshot(
         &data.db,
         &bind9,
@@ -1869,7 +1905,6 @@ async fn logs_api(
         t,
     )
     .await;
-    drop(bind9);
 
     Ok(HttpResponse::Ok().json(snapshot))
 }
@@ -1883,7 +1918,7 @@ async fn querylog_toggle(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let msg = match bind9.rndc(&["querylog".to_string()]).await {
         Ok(out) => {
             let on = out.to_lowercase().contains("now on");
@@ -1897,8 +1932,9 @@ async fn querylog_toggle(
         }
         Err(e) => fmt_msg(t, "msg_querylog_failed", &[&e.to_string()]),
     };
-    drop(bind9);
-    let _ = session.insert("flash_msg", msg);
+    if let Err(e) = session.insert("flash_msg", msg) {
+        warn!("Failed to store flash message in session: {}", e);
+    }
     Ok(HttpResponse::Found()
         .append_header(("Location", "/logs?tab=queries"))
         .finish())
@@ -2024,7 +2060,9 @@ async fn logs_stream(
                             }
                         }
                     }
-                    let _ = child.start_kill();
+                    if let Err(e) = child.start_kill() {
+                        warn!("Failed to kill journalctl follow process: {}", e);
+                    }
                 }
             });
         }
@@ -2067,11 +2105,11 @@ async fn logs_stream(
         }
     }
 
-    let stream = ReceiverStream::new(rx).map(|b| Ok::<_, ActixError>(b));
+    let stream = ReceiverStream::new(rx).map(Ok::<_, ActixError>);
     Ok(HttpResponse::Ok()
         .content_type("text/event-stream")
-        .header("Cache-Control", "no-cache")
-        .header("X-Accel-Buffering", "no")
+        .append_header(("Cache-Control", "no-cache"))
+        .append_header(("X-Accel-Buffering", "no"))
         .streaming(stream))
 }
 
@@ -2088,13 +2126,12 @@ async fn build_zone_context(
     }
 
     // 尝试解析已有的 zone 文件（导入）
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let file_name = format!("{}.db", zone_name);
     let parsed = match bind9.read_zone(&file_name).await {
         Ok(content) => db::parse_zone_file(&content),
         Err(_) => db::ParsedZone::default(),
     };
-    drop(bind9);
 
     let zone = Zone {
         id: 0,
@@ -2151,9 +2188,9 @@ async fn render_zone_error(
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2183,9 +2220,8 @@ async fn zone_list(
         .collect();
 
     // 磁盘上存在但尚未入库的区域文件（legacy）
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let files = bind9.list_zone_files().await.unwrap_or_default();
-    drop(bind9);
 
     for file in files {
         let name = file.strip_suffix(".db").unwrap_or(&file);
@@ -2204,9 +2240,9 @@ async fn zone_list(
 
     let rendered = data.tera.render("zones/list.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2230,9 +2266,9 @@ async fn create_zone_form(
 
     let rendered = data.tera.render("zones/create.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2360,13 +2396,13 @@ async fn create_zone(
     match data.db.upsert_zone(&zone) {
         Ok(id) => {
             if let Err(e) = data.db.set_records(id, &records) {
-                return render_create_error(data, &t, &form, &e).await;
+                return render_create_error(data, t, &form, &e).await;
             }
             zone.id = id;
 
             // master 区域生成并写入 zone 文件
             if zone.zone_type == "master" {
-                let bind9 = data.bind9_manager.read();
+                let bind9 = data.bind9_manager.read().clone();
                 let file_name = format!("{}.db", zone.name);
                 let content = data.db.generate_zone_file(&zone);
                 let write_result = if bind9.zone_file_exists(&file_name) {
@@ -2374,14 +2410,13 @@ async fn create_zone(
                 } else {
                     bind9.create_zone(&file_name, &content).await
                 };
-                drop(bind9);
                 if let Err(e) = write_result {
                     save_error = Some(e.to_string());
                 }
             }
         }
         Err(e) => {
-            return render_create_error(data, &t, &form, &e).await;
+            return render_create_error(data, t, &form, &e).await;
         }
     }
 
@@ -2399,9 +2434,9 @@ async fn create_zone(
 
     let rendered = data.tera.render("zones/create.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2425,9 +2460,9 @@ async fn render_create_error(
 
     let rendered = data.tera.render("zones/create.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2449,11 +2484,13 @@ async fn delete_zone(
     let db_result = data.db.delete_zone(&zone_name);
 
     // 删除磁盘上的 zone 文件（best-effort）
-    let bind9 = data.bind9_manager.read();
-    let _ = bind9
+    let bind9 = data.bind9_manager.read().clone();
+    if let Err(e) = bind9
         .delete_zone(&format!("{}.db", zone_name))
-        .await;
-    drop(bind9);
+        .await
+    {
+        warn!("Failed to remove zone file for {}: {}", zone_name, e);
+    }
 
     match db_result {
         Ok(_) => {
@@ -2484,9 +2521,9 @@ async fn delete_zone(
 
             let rendered = data.tera.render("zones/list.html", &context).map_err(|e| {
                 error!("Template error: {}", e);
-                ActixError::from(actix_web::error::ErrorInternalServerError(
+                actix_web::error::ErrorInternalServerError(
                     "Template rendering error",
-                ))
+                )
             })?;
 
             Ok(HttpResponse::Ok().body(rendered))
@@ -2508,9 +2545,8 @@ async fn check_zone(
 
     let (zone, records) = build_zone_context(&data, &zone_name).await;
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let result = bind9.check_zone(&zone_name).await;
-    drop(bind9);
 
     let mut context = Context::new();
     context.insert(
@@ -2533,9 +2569,9 @@ async fn check_zone(
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2567,9 +2603,9 @@ async fn zone_view(
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2706,7 +2742,7 @@ async fn zone_save(
 
                 // master 区域生成并写入 zone 文件
                 if zone.zone_type == "master" {
-                    let bind9 = data.bind9_manager.read();
+                    let bind9 = data.bind9_manager.read().clone();
                     let file_name = format!("{}.db", zone.name);
                     let content = data.db.generate_zone_file(&zone);
                     let write_result = if bind9.zone_file_exists(&file_name) {
@@ -2714,7 +2750,6 @@ async fn zone_save(
                     } else {
                         bind9.create_zone(&file_name, &content).await
                     };
-                    drop(bind9);
                     if let Err(e) = write_result {
                         save_error = Some(e.to_string());
                     }
@@ -2754,9 +2789,9 @@ async fn zone_save(
 
     let rendered = data.tera.render("zones/edit.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2778,7 +2813,7 @@ async fn service_control(
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
-    let bind9 = data.bind9_manager.read();
+    let bind9 = data.bind9_manager.read().clone();
     let result = match form.action.as_str() {
         "start" => bind9.start().await,
         "stop" => bind9.stop().await,
@@ -2788,7 +2823,6 @@ async fn service_control(
     };
 
     let bind9_status = bind9.get_status().await.unwrap_or_default();
-    drop(bind9);
 
     let mut context = Context::new();
     context.insert("title", t.get("home_title").unwrap());
@@ -2810,9 +2844,9 @@ async fn service_control(
 
     let rendered = data.tera.render("index.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2839,9 +2873,9 @@ async fn users_list(
 
     let rendered = data.tera.render("users/list.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2865,9 +2899,9 @@ async fn user_create_form(
 
     let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2973,9 +3007,9 @@ async fn render_user_form_error(
 
     let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -2995,9 +3029,9 @@ async fn user_edit_form(
 
     let user_id = path.into_inner();
     let user = data.db.get_user_by_id(&user_id).ok_or_else(|| {
-        ActixError::from(actix_web::error::ErrorNotFound(
+        actix_web::error::ErrorNotFound(
             t.get("user_not_found").unwrap(),
-        ))
+        )
     })?;
 
     let mut context = Context::new();
@@ -3008,9 +3042,9 @@ async fn user_edit_form(
 
     let rendered = data.tera.render("users/form.html", &context).map_err(|e| {
         error!("Template error: {}", e);
-        ActixError::from(actix_web::error::ErrorInternalServerError(
+        actix_web::error::ErrorInternalServerError(
             "Template rendering error",
-        ))
+        )
     })?;
 
     Ok(HttpResponse::Ok().body(rendered))
@@ -3076,7 +3110,7 @@ async fn user_update(
         None => None,
     };
 
-    let is_admin = form.is_admin.clone().map(|_| true).or_else(|| Some(false));
+    let is_admin = Some(form.is_admin.is_some());
 
     match data.db.update_user(&user_id, new_hash.as_deref(), is_admin) {
         Ok(_) => Ok(HttpResponse::Found()
@@ -3121,9 +3155,9 @@ async fn user_delete(
 
         let rendered = data.tera.render("users/list.html", &context).map_err(|e| {
             error!("Template error: {}", e);
-            ActixError::from(actix_web::error::ErrorInternalServerError(
+            actix_web::error::ErrorInternalServerError(
                 "Template rendering error",
-            ))
+            )
         })?;
 
         return Ok(HttpResponse::Ok().body(rendered));
@@ -3144,9 +3178,9 @@ async fn user_delete(
 
             let rendered = data.tera.render("users/list.html", &context).map_err(|e| {
                 error!("Template error: {}", e);
-                ActixError::from(actix_web::error::ErrorInternalServerError(
+                actix_web::error::ErrorInternalServerError(
                     "Template rendering error",
-                ))
+                )
             })?;
 
             Ok(HttpResponse::Ok().body(rendered))

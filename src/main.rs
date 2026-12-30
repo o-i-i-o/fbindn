@@ -88,8 +88,10 @@ fn main() -> std::io::Result<()> {
             }
         };
 
+        // 提前计算监听地址，随后将 config 所有权移入 AppData，避免整体克隆 Config
+        let server_address = format!("{}:{}", config.server.host, config.server.port);
         // 创建应用数据
-        let app_data = server::create_app_data(config.clone()).await;
+        let app_data = server::create_app_data(config).await;
 
         // 确保BIND9区域目录存在
         let bind9_manager = app_data.bind9_manager.read().clone();
@@ -101,7 +103,6 @@ fn main() -> std::io::Result<()> {
         }
 
         // 启动服务器
-        let server_address = format!("{}:{}", config.server.host, config.server.port);
         info!("Starting BIND9 Web Admin on {}", server_address);
 
         HttpServer::new(move || {

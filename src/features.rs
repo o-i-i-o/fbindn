@@ -48,7 +48,7 @@ pub fn parse_named_stats(content: &str) -> StatsData {
                 }
             }
             let name = trimmed[3..trimmed.len() - 3].trim().to_string();
-            current_section_name = name.clone();
+            current_section_name.clone_from(&name);
             current = Some(StatSection {
                 name,
                 view: None,

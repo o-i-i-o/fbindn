@@ -193,7 +193,7 @@ pub async fn create_app_data(config: Config) -> web::Data<AppData> {
     }
 
     // 创建BIND9管理器
-    let bind9_manager = Arc::new(RwLock::new(Bind9Manager::new(config.clone())));
+    let bind9_manager = Arc::new(RwLock::new(Bind9Manager::new(&config)));
 
     // 初始化SQLite存储
     let storage_path = config.get_storage_path();
@@ -240,7 +240,7 @@ pub async fn create_app_data(config: Config) -> web::Data<AppData> {
     };
 
     web::Data::new(AppData {
-        config: config.clone(),
+        config,
         tera,
         bind9_manager,
         db,
@@ -381,11 +381,10 @@ pub async fn audit_middleware<B: MessageBody + 'static>(
                 .get::<String>("username")
                 .ok()
                 .flatten();
+            let login_ok = !(path == "/authenticate" && user_after.is_none());
             let username = user_after
-                .clone()
                 .or(user_before)
                 .unwrap_or_else(|| "-".to_string());
-            let login_ok = !(path == "/authenticate" && user_after.is_none());
             let success = http_status < 400 && login_ok;
             if let Err(e) = db.insert_audit_log(&db::AuditLogInput {
                 username: &username,
@@ -910,24 +909,22 @@ async fn logging_save(
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
 
+    let form = form.into_inner();
     let kv: Vec<(String, String)> = vec![
         (
             "enable".to_string(),
             if form.enable.is_some() { "yes" } else { "no" }.to_string(),
         ),
-        (
-            "queries_file".to_string(),
-            form.queries_file.clone().unwrap_or_default(),
-        ),
+        ("queries_file".to_string(), form.queries_file.unwrap_or_default()),
         (
             "queries_severity".to_string(),
-            form.queries_severity.clone().unwrap_or_default(),
+            form.queries_severity.unwrap_or_default(),
         ),
         (
             "default_severity".to_string(),
-            form.default_severity.clone().unwrap_or_default(),
+            form.default_severity.unwrap_or_default(),
         ),
-        ("extra".to_string(), form.extra.clone().unwrap_or_default()),
+        ("extra".to_string(), form.extra.unwrap_or_default()),
     ];
 
     let mut message = if let Err(e) = data.db.set_logging(&kv) {
@@ -991,9 +988,9 @@ async fn dig_view(
     let mut context = Context::new();
     context.insert("title", t.get("diagnostics_title").unwrap());
     context.insert("t", &t);
-    context.insert("server", &query.server.clone().unwrap_or_default());
-    context.insert("name", &query.name.clone().unwrap_or_default());
-    context.insert("rtype", &query.rtype.clone().unwrap_or_default());
+    context.insert("server", query.server.as_deref().unwrap_or(""));
+    context.insert("name", query.name.as_deref().unwrap_or(""));
+    context.insert("rtype", query.rtype.as_deref().unwrap_or(""));
 
     if let Some(name) = query.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let bind9 = data.bind9_manager.read().clone();
@@ -1615,7 +1612,7 @@ async fn backup_import(
                                         }
                                         return Ok(HttpResponse::Ok().body(render_backup_page(
                                             &data, t, None,
-                                            Some(&fmt_msg(t, "msg_import_copy_fail", &[sub, &e.to_string()])),
+                                            Some(&fmt_msg(t, "msg_import_copy_fail", &[sub, e.as_str()])),
                                         )?));
                                     }
                                 }
@@ -1634,7 +1631,7 @@ async fn backup_import(
                             }
                             (Some(fmt_msg(t, "msg_import_ok", &[&files.len().to_string(), &backup_path.display().to_string()])), None)
                         }
-                        Err(e) => (None, Some(fmt_msg(t, "msg_import_db_fail", &[&e.to_string()]))),
+                        Err(e) => (None, Some(fmt_msg(t, "msg_import_db_fail", &[e.as_str()]))),
                     }
                 }
                 Err(e) => (None, Some(fmt_msg(t, "msg_import_extract_fail", &[&e.to_string()]))),
@@ -1695,8 +1692,9 @@ async fn axfr_view(
 ) -> Result<impl Responder, ActixError> {
     let lang = Language::from_request(&req);
     let t = lang.get_translations();
-    let server = query.server.clone().unwrap_or_else(|| "127.0.0.1".to_string());
-    let zone = query.zone.clone().unwrap_or_default();
+    let query = query.into_inner();
+    let server = query.server.unwrap_or_else(|| "127.0.0.1".to_string());
+    let zone = query.zone.unwrap_or_default();
 
     let mut context = Context::new();
     context.insert("title", t.get("axfr_title").unwrap());
@@ -2142,8 +2140,8 @@ async fn build_zone_context(
         } else {
             86400
         },
-        primary_ns: parsed.primary_ns.clone(),
-        admin_email: parsed.admin_email.clone(),
+        primary_ns: parsed.primary_ns,
+        admin_email: parsed.admin_email,
         serial: parsed.serial,
         refresh: if parsed.refresh > 0 { parsed.refresh } else { 3600 },
         retry: if parsed.retry > 0 { parsed.retry } else { 1800 },

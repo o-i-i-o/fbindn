@@ -12,11 +12,11 @@ pub struct Bind9Manager {
 }
 
 impl Bind9Manager {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: &Config) -> Self {
         Bind9Manager {
-            config_path: config.bind9.config_path,
-            zones_path: config.bind9.zones_path,
-            service_name: config.bind9.service_name,
+            config_path: config.bind9.config_path.clone(),
+            zones_path: config.bind9.zones_path.clone(),
+            service_name: config.bind9.service_name.clone(),
         }
     }
 
